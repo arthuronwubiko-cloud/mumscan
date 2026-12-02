@@ -7,9 +7,11 @@ import {
   type GeneratorFields,
 } from '../core/generator';
 import { copyText, downloadFile } from '../platform/bridge';
-import type { EccLevel, GeneratorKind } from '../types/scan';
+import { getLabels } from '../core/uiLabels';
+import type { AppLanguage, EccLevel, GeneratorKind } from '../types/scan';
 
 interface GeneratorViewProps {
+  appLanguage: AppLanguage;
   onSendToScanner: (payload: string) => void;
   onNotify: (message: string) => void;
 }
@@ -47,7 +49,8 @@ const KIND_TABS: Array<{ id: GeneratorKind; label: string }> = [
   { id: 'phone', label: 'Phone' },
 ];
 
-export function GeneratorView({ onSendToScanner, onNotify }: GeneratorViewProps) {
+export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: GeneratorViewProps) {
+  const labels = getLabels(appLanguage);
   const [kind, setKind] = useState<GeneratorKind>('url');
   const [fields, setFields] = useState<GeneratorFields>(INITIAL_FIELDS);
   const [ecc, setEcc] = useState<EccLevel>('M');
@@ -111,7 +114,7 @@ export function GeneratorView({ onSendToScanner, onNotify }: GeneratorViewProps)
   return (
     <div className="two-col-grid">
       <section className="panel-card">
-        <h2 className="section-heading">Create a clean QR code</h2>
+        <h2 className="section-heading">{labels.createHeading}</h2>
         <p className="section-lead">
           Share your home Wi-Fi, contact details, or favorite link cleanly without ads.
         </p>

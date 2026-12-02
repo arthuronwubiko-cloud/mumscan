@@ -1,5 +1,5 @@
-import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
-import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import type { IScannerControls } from '@zxing/browser';
+import type { BarcodeFormat as ZxingBarcodeFormat } from '@zxing/library';
 import type { ScanFormat } from '../types/scan';
 
 export interface CameraDeviceOption {
@@ -12,10 +12,19 @@ export interface DecodedScanResult {
   format: ScanFormat;
 }
 
+export interface ZoomRange {
+  min: number;
+  max: number;
+  step: number;
+  current: number;
+}
+
 export interface LiveScannerSession {
   stop: () => void;
   supportsTorch: () => boolean;
   setTorch: (enabled: boolean) => Promise<boolean>;
+  getZoomRange: () => ZoomRange | null;
+  setZoom: (value: number) => Promise<boolean>;
 }
 
 interface NativeDetectedCode {
@@ -31,21 +40,21 @@ interface BarcodeDetectorConstructor {
   new (options?: { formats?: string[] }): NativeBarcodeDetector;
 }
 
-const SUPPORTED_ZXING_FORMATS = [
-  BarcodeFormat.QR_CODE,
-  BarcodeFormat.DATA_MATRIX,
-  BarcodeFormat.AZTEC,
-  BarcodeFormat.PDF_417,
-  BarcodeFormat.EAN_13,
-  BarcodeFormat.EAN_8,
-  BarcodeFormat.UPC_A,
-  BarcodeFormat.UPC_E,
-  BarcodeFormat.RSS_14,
-  BarcodeFormat.CODE_128,
-  BarcodeFormat.CODE_39,
-  BarcodeFormat.CODE_93,
-  BarcodeFormat.ITF,
-];
+type ZxingBrowser = typeof import('@zxing/browser');
+type ZxingLibrary = typeof import('@zxing/library');
+
+let zxingPromise: Promise<{ browser: ZxingBrowser; lib: ZxingLibrary }> | null = null;
+
+/** ZXing is large, so it is only downloaded the first time a scan is actually needed. */
+function loadZxing() {
+  zxingPromise =
+    zxingPromise ??
+    Promise.all([import('@zxing/browser'), import('@zxing/library')]).then(([browser, lib]) => ({
+      browser,
+      lib,
+    }));
+  return zxingPromise;
+}
 
 const LINEAR_1D_FORMATS = new Set<ScanFormat>([
   'EAN_13',
@@ -90,41 +99,58 @@ function isValidDecodedCandidate(rawValue: string, format: ScanFormat): boolean 
   return true;
 }
 
-function createReader(): BrowserMultiFormatReader {
-  const hints = new Map<DecodeHintType, unknown>();
+function createReader(zx: { browser: ZxingBrowser; lib: ZxingLibrary }) {
+  const { BarcodeFormat, DecodeHintType } = zx.lib;
+  const formats = [
+    BarcodeFormat.QR_CODE,
+    BarcodeFormat.DATA_MATRIX,
+    BarcodeFormat.AZTEC,
+    BarcodeFormat.PDF_417,
+    BarcodeFormat.EAN_13,
+    BarcodeFormat.EAN_8,
+    BarcodeFormat.UPC_A,
+    BarcodeFormat.UPC_E,
+    BarcodeFormat.RSS_14,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.CODE_93,
+    BarcodeFormat.ITF,
+  ];
+  const hints = new Map<import('@zxing/library').DecodeHintType, unknown>();
   hints.set(DecodeHintType.TRY_HARDER, true);
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, SUPPORTED_ZXING_FORMATS);
-  return new BrowserMultiFormatReader(hints, {
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, formats);
+  return new zx.browser.BrowserMultiFormatReader(hints, {
     delayBetweenScanAttempts: 110,
     delayBetweenScanSuccess: 280,
   });
 }
 
-function mapZxingFormat(format: BarcodeFormat): ScanFormat {
+function mapZxingFormat(lib: ZxingLibrary, format: ZxingBarcodeFormat): ScanFormat {
+  const F = lib.BarcodeFormat;
   switch (format) {
-    case BarcodeFormat.QR_CODE:
+    case F.QR_CODE:
       return 'QR_CODE';
-    case BarcodeFormat.DATA_MATRIX:
+    case F.DATA_MATRIX:
       return 'DATA_MATRIX';
-    case BarcodeFormat.AZTEC:
+    case F.AZTEC:
       return 'AZTEC';
-    case BarcodeFormat.PDF_417:
+    case F.PDF_417:
       return 'PDF_417';
-    case BarcodeFormat.EAN_13:
+    case F.EAN_13:
       return 'EAN_13';
-    case BarcodeFormat.EAN_8:
+    case F.EAN_8:
       return 'EAN_8';
-    case BarcodeFormat.UPC_A:
+    case F.UPC_A:
       return 'UPC_A';
-    case BarcodeFormat.UPC_E:
+    case F.UPC_E:
       return 'UPC_E';
-    case BarcodeFormat.CODE_128:
+    case F.CODE_128:
       return 'CODE_128';
-    case BarcodeFormat.CODE_39:
+    case F.CODE_39:
       return 'CODE_39';
-    case BarcodeFormat.CODE_93:
+    case F.CODE_93:
       return 'CODE_93';
-    case BarcodeFormat.ITF:
+    case F.ITF:
       return 'ITF';
     default:
       return 'UNKNOWN';
@@ -198,12 +224,14 @@ export async function startLiveScanner(
     );
   }
 
+  const zx = await loadZxing();
+
   videoElement.playsInline = true;
   videoElement.muted = true;
   videoElement.autoplay = true;
   videoElement.setAttribute('webkit-playsinline', 'true');
 
-  const reader = createReader();
+  const reader = createReader(zx);
   let controls: IScannerControls | null = null;
   let lastText = '';
   let lastReadAt = 0;
@@ -233,12 +261,12 @@ export async function startLiveScanner(
       ];
 
   const handleDecodeCallback = (
-    result: Parameters<Parameters<BrowserMultiFormatReader['decodeFromConstraints']>[2]>[0],
-    err: Parameters<Parameters<BrowserMultiFormatReader['decodeFromConstraints']>[2]>[1],
+    result: { getText: () => string; getBarcodeFormat: () => ZxingBarcodeFormat } | undefined | null,
+    err: { name?: string } | undefined | null,
   ) => {
     if (result) {
       const text = result.getText();
-      const format = mapZxingFormat(result.getBarcodeFormat());
+      const format = mapZxingFormat(zx.lib, result.getBarcodeFormat());
       if (!isValidDecodedCandidate(text, format)) {
         return;
       }
@@ -246,9 +274,7 @@ export async function startLiveScanner(
       const now = Date.now();
       if (LINEAR_1D_FORMATS.has(format)) {
         const isConfirmed =
-          pendingLinear &&
-          pendingLinear.text === text &&
-          now - pendingLinear.seenAt <= 1000;
+          pendingLinear && pendingLinear.text === text && now - pendingLinear.seenAt <= 1000;
         if (!isConfirmed) {
           pendingLinear = { text, format, seenAt: now };
           return;
@@ -358,6 +384,33 @@ export async function startLiveScanner(
         return false;
       }
     },
+    getZoomRange: () => {
+      const activeTrack = getVideoTrack();
+      if (!activeTrack || typeof activeTrack.getCapabilities !== 'function') return null;
+      const caps = activeTrack.getCapabilities() as MediaTrackCapabilities & {
+        zoom?: { min: number; max: number; step?: number };
+      };
+      if (!caps.zoom || caps.zoom.max <= caps.zoom.min) return null;
+      const settings = activeTrack.getSettings() as MediaTrackSettings & { zoom?: number };
+      return {
+        min: caps.zoom.min,
+        max: Math.min(caps.zoom.max, caps.zoom.min + 8),
+        step: caps.zoom.step || 0.1,
+        current: settings.zoom ?? caps.zoom.min,
+      };
+    },
+    setZoom: async (value: number) => {
+      const activeTrack = getVideoTrack();
+      if (!activeTrack) return false;
+      try {
+        await activeTrack.applyConstraints({
+          advanced: [{ zoom: value } as unknown as MediaTrackConstraintSet],
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
   };
 }
 
@@ -400,16 +453,13 @@ export async function decodeImageSource(
 ): Promise<DecodedScanResult> {
   let objectUrl: string | null = null;
   const imageSrc =
-    typeof source === 'string'
-      ? source
-      : (objectUrl = URL.createObjectURL(source));
+    typeof source === 'string' ? source : (objectUrl = URL.createObjectURL(source));
 
   try {
     const img = await loadImageElement(imageSrc);
 
-    const Detector = (
-      window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }
-    ).BarcodeDetector;
+    const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor })
+      .BarcodeDetector;
 
     if (Detector) {
       try {
@@ -427,10 +477,11 @@ export async function decodeImageSource(
       }
     }
 
-    const reader = createReader();
+    const zx = await loadZxing();
+    const reader = createReader(zx);
     try {
       const zxingResult = await reader.decodeFromImageElement(img);
-      const format = mapZxingFormat(zxingResult.getBarcodeFormat());
+      const format = mapZxingFormat(zx.lib, zxingResult.getBarcodeFormat());
       const rawValue = zxingResult.getText();
       if (isValidDecodedCandidate(rawValue, format)) {
         return { rawValue, format };
@@ -441,17 +492,16 @@ export async function decodeImageSource(
 
     const inverted = createInvertedCanvas(img);
     const retryResult = reader.decodeFromCanvas(inverted);
-    const retryFormat = mapZxingFormat(retryResult.getBarcodeFormat());
+    const retryFormat = mapZxingFormat(zx.lib, retryResult.getBarcodeFormat());
     const retryText = retryResult.getText();
     if (!isValidDecodedCandidate(retryText, retryFormat)) {
       throw new Error('Detected barcode failed checksum verification.');
     }
-    return {
-      rawValue: retryText,
-      format: retryFormat,
-    };
+    return { rawValue: retryText, format: retryFormat };
   } catch {
-    throw new Error('No QR code or barcode was found in that image. Try cropping closer or brighter lighting.');
+    throw new Error(
+      'No QR code or barcode was found in that image. Try cropping closer or brighter lighting.',
+    );
   } finally {
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);

@@ -182,6 +182,40 @@ async function lookupOpenFdaByUpc(variants: string[]): Promise<NormalizedFdaDrug
   return null;
 }
 
+export interface NormalizedWikidataItem {
+  label?: string;
+  description?: string;
+  qid?: string;
+}
+
+/** Last-resort lookup: Wikidata items that carry this GTIN (property P3962). */
+async function lookupWikidataGtin(variants: string[]): Promise<NormalizedWikidataItem | null> {
+  for (const code of variants) {
+    const search = (await fetchJsonWithTimeout(
+      `https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`haswbstatement:P3962=${code}`)}&format=json&srlimit=1`,
+      4500,
+    )) as { query?: { search?: Array<{ title?: string }> } } | null;
+    const qid = search?.query?.search?.[0]?.title;
+    if (!qid) continue;
+
+    const entity = (await fetchJsonWithTimeout(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=labels|descriptions&languages=en&format=json`,
+      4500,
+    )) as {
+      entities?: Record<
+        string,
+        { labels?: { en?: { value?: string } }; descriptions?: { en?: { value?: string } } }
+      >;
+    } | null;
+    const item = entity?.entities?.[qid];
+    const label = item?.labels?.en?.value;
+    if (label) {
+      return { qid, label, description: item?.descriptions?.en?.value };
+    }
+  }
+  return null;
+}
+
 async function lookupOpenLibraryIsbn(isbnCode: string): Promise<NormalizedBookItem | null> {
   if (!/^97[89]\d{10}$/.test(isbnCode)) return null;
   const payload = (await fetchJsonWithTimeout(
@@ -325,6 +359,11 @@ export async function GET(request: Request): Promise<Response> {
 
     const openFactsMatch = mergeOpenFactsHits(openFactsHits);
 
+    let wikidataItem: NormalizedWikidataItem | null = null;
+    if (!openFactsMatch && !upcSettled && !fdaDrug && !bookItem) {
+      wikidataItem = await lookupWikidataGtin(uniqueVariants).catch(() => null);
+    }
+
     return Response.json(
       {
         code: rawCode,
@@ -333,6 +372,7 @@ export async function GET(request: Request): Promise<Response> {
         upcItem: upcSettled ?? null,
         fdaDrug: fdaDrug ?? null,
         bookItem: bookItem ?? null,
+        wikidataItem,
       },
       {
         status: 200,

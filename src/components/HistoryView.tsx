@@ -1,18 +1,22 @@
 import { useMemo, useState } from 'react';
-import { Copy, Download, Eye, Search, Star, Trash2 } from 'lucide-react';
+import { Copy, Download, Eye, Scale, Search, Star, StickyNote, Trash2 } from 'lucide-react';
 import {
   exportHistoryToCsv,
   exportHistoryToJson,
   exportHistoryToTxt,
 } from '../core/storage';
+import { getLabels } from '../core/uiLabels';
 import { copyText, downloadFile } from '../platform/bridge';
-import type { PayloadKind, ScanRecord } from '../types/scan';
+import type { AppLanguage, PayloadKind, ScanRecord } from '../types/scan';
+import { CompareView } from './CompareView';
 
 interface HistoryViewProps {
+  appLanguage: AppLanguage;
   records: ScanRecord[];
   onInspect: (record: ScanRecord) => void;
   onToggleFavorite: (id: string) => void;
   onDeleteRecord: (id: string) => void;
+  onUpdateNote: (id: string, note: string) => void;
   onClearAll: () => void;
   onNotify: (message: string) => void;
 }
@@ -30,16 +34,37 @@ const FILTER_OPTIONS: Array<{ id: HistoryFilter; label: string }> = [
 ];
 
 export function HistoryView({
+  appLanguage,
   records,
   onInspect,
   onToggleFavorite,
   onDeleteRecord,
+  onUpdateNote,
   onClearAll,
   onNotify,
 }: HistoryViewProps) {
+  const labels = getLabels(appLanguage);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [showCompare, setShowCompare] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+
+  const compareRecords = useMemo(
+    () => compareIds.map((id) => records.find((r) => r.id === id)).filter((r): r is ScanRecord => Boolean(r)),
+    [compareIds, records],
+  );
+
+  const toggleCompare = (id: string) => {
+    setShowCompare(false);
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 2) return [prev[1]!, id];
+      return [...prev, id];
+    });
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -52,7 +77,8 @@ export function HistoryView({
       return (
         rec.parsed.title.toLowerCase().includes(q) ||
         rec.parsed.kindLabel.toLowerCase().includes(q) ||
-        rec.rawValue.toLowerCase().includes(q)
+        rec.rawValue.toLowerCase().includes(q) ||
+        (rec.note ?? '').toLowerCase().includes(q)
       );
     });
   }, [records, filter, query]);
@@ -92,7 +118,7 @@ export function HistoryView({
         }}
       >
         <div>
-          <h2 className="section-heading">Saved Scans</h2>
+          <h2 className="section-heading">{labels.savedHeading}</h2>
           <p className="section-lead">
             Stored locally on this device. Search anytime or export to Excel or Apple Numbers.
           </p>
@@ -175,6 +201,30 @@ export function HistoryView({
         ))}
       </div>
 
+      {compareIds.length > 0 && (
+        <div className="toggle-row" style={{ marginBottom: 12 }}>
+          <span>
+            {compareIds.length === 2
+              ? 'Two products picked.'
+              : 'Pick one more product to compare.'}
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ minHeight: 42 }}
+            disabled={compareIds.length < 2}
+            onClick={() => setShowCompare(true)}
+          >
+            <Scale size={17} />
+            {labels.compare}
+          </button>
+        </div>
+      )}
+
+      {showCompare && compareRecords.length === 2 && (
+        <CompareView records={compareRecords} onClose={() => setShowCompare(false)} />
+      )}
+
       {filtered.length === 0 ? (
         <div
           style={{
@@ -246,6 +296,50 @@ export function HistoryView({
                 {rec.rawValue}
               </div>
 
+              {rec.note && editingNoteId !== rec.id && (
+                <p style={{ margin: 0, fontSize: '0.95rem' }}>
+                  <strong>My note:</strong> {rec.note}
+                </p>
+              )}
+
+              {editingNoteId === rec.id && (
+                <div>
+                  <label htmlFor={`note-${rec.id}`} className="sr-only">
+                    Note for {rec.parsed.title}
+                  </label>
+                  <textarea
+                    id={`note-${rec.id}`}
+                    className="note-box"
+                    value={noteDraft}
+                    maxLength={300}
+                    placeholder="e.g. Mum's cream, apply twice daily"
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                  />
+                  <div className="btn-row" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ minHeight: 42 }}
+                      onClick={() => {
+                        onUpdateNote(rec.id, noteDraft.trim());
+                        setEditingNoteId(null);
+                        onNotify('Note saved.');
+                      }}
+                    >
+                      Save Note
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ minHeight: 42 }}
+                      onClick={() => setEditingNoteId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="btn-row">
                 <button
                   type="button"
@@ -256,6 +350,30 @@ export function HistoryView({
                   <Eye size={17} />
                   Open Details
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ minHeight: 42, padding: '6px 14px' }}
+                  onClick={() => {
+                    setEditingNoteId(rec.id);
+                    setNoteDraft(rec.note ?? '');
+                  }}
+                >
+                  <StickyNote size={17} />
+                  {rec.note ? 'Edit Note' : labels.addNote}
+                </button>
+                {rec.parsed.kind === 'product' && (
+                  <button
+                    type="button"
+                    className={`btn ${compareIds.includes(rec.id) ? 'btn-warm' : 'btn-outline'}`}
+                    style={{ minHeight: 42, padding: '6px 14px' }}
+                    aria-pressed={compareIds.includes(rec.id)}
+                    onClick={() => toggleCompare(rec.id)}
+                  >
+                    <Scale size={17} />
+                    {compareIds.includes(rec.id) ? 'Picked' : labels.compare}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary"

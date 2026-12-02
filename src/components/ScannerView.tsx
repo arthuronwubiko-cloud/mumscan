@@ -9,12 +9,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { getStrings } from '../core/i18n';
+import { getLabels } from '../core/uiLabels';
 import {
   decodeImageSource,
   listVideoCameras,
   startLiveScanner,
   type CameraDeviceOption,
   type LiveScannerSession,
+  type ZoomRange,
 } from '../core/scannerEngine';
 import type { AppLanguage, ScanFormat, ScanRecord, ScanSource } from '../types/scan';
 import { ResultSheet } from './ResultSheet';
@@ -39,6 +41,7 @@ export function ScannerView({
   onNotify,
 }: ScannerViewProps) {
   const strings = getStrings(appLanguage);
+  const labels = getLabels(appLanguage);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resultAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -61,6 +64,8 @@ export function ScannerView({
   const [batchId, setBatchId] = useState<string | undefined>(undefined);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
+  const [zoomValue, setZoomValue] = useState(1);
 
   const stopCamera = useCallback(() => {
     cameraAttemptRef.current += 1;
@@ -69,6 +74,7 @@ export function ScannerView({
     setIsScanning(false);
     setTorchSupported(false);
     setTorchOn(false);
+    setZoomRange(null);
   }, []);
 
   useEffect(() => {
@@ -113,6 +119,9 @@ export function ScannerView({
         sessionRef.current = session;
         setIsScanning(true);
         setTorchSupported(session.supportsTorch());
+        const range = session.getZoomRange();
+        setZoomRange(range);
+        setZoomValue(range?.current ?? 1);
 
         const available = await listVideoCameras();
         if (cameraAttemptRef.current === attemptId) {
@@ -264,6 +273,28 @@ export function ScannerView({
         {cameraError && (
           <div className="safety-banner is-caution" role="alert" style={{ marginBottom: 0 }}>
             <strong>Camera Note:</strong> {cameraError}
+          </div>
+        )}
+
+        {isScanning && zoomRange && (
+          <div className="zoom-row">
+            <label htmlFor="zoom-slider" className="field-label">
+              {labels.zoom}
+            </label>
+            <input
+              id="zoom-slider"
+              type="range"
+              min={zoomRange.min}
+              max={zoomRange.max}
+              step={zoomRange.step}
+              value={zoomValue}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setZoomValue(next);
+                void sessionRef.current?.setZoom(next);
+              }}
+            />
+            <span className="pill">{zoomValue.toFixed(1)}x</span>
           </div>
         )}
 

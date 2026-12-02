@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { HardDrive, Smartphone, Trash2 } from 'lucide-react';
 import { clearOfflineCaches, getStorageStatus } from '../core/idbCache';
+import { getLabels } from '../core/uiLabels';
+import type { AppLanguage } from '../types/scan';
+import { PreferencesCard } from './PreferencesCard';
 
 interface PlatformOverviewProps {
+  appLanguage: AppLanguage;
   onNotify: (message: string) => void;
 }
 
-export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
+export function PlatformOverview({ appLanguage, onNotify }: PlatformOverviewProps) {
+  const labels = getLabels(appLanguage);
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const [isClearing, setIsClearing] = useState(false);
 
@@ -32,10 +37,12 @@ export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <PreferencesCard appLanguage={appLanguage} onNotify={onNotify} />
+
       <section className="panel-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Smartphone size={22} color="var(--accent-primary)" />
-          <h2 className="section-heading">Keep MumScan on Your Phone</h2>
+          <h2 className="section-heading">{labels.helpPhoneHeading}</h2>
         </div>
         <p className="section-lead">
           Add MumScan to your Home Screen so it opens like a regular app with one tap.
@@ -80,7 +87,7 @@ export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
       <section className="panel-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <HardDrive size={22} color="var(--accent-primary)" />
-          <h2 className="section-heading">Saved App Memory</h2>
+          <h2 className="section-heading">{labels.helpMemoryHeading}</h2>
         </div>
         <p className="section-lead">
           MumScan remembers scanned products in your browser&apos;s built-in memory so repeat

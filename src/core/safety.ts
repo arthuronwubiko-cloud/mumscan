@@ -29,6 +29,10 @@ const LOW_TRUST_TLDS = new Set([
   'xyz',
 ]);
 
+export function isShortenerHost(hostname: string): boolean {
+  return SHORTENER_DOMAINS.has(hostname.toLowerCase().replace(/^www\./, ''));
+}
+
 function isIpLiteralHost(hostname: string): boolean {
   const clean = hostname.replace(/^\[|\]$/g, '');
   if (/^(\d{1,3}\.){3}\d{1,3}$/.test(clean)) {

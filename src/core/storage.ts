@@ -170,6 +170,7 @@ export function exportHistoryToCsv(records: ScanRecord[]): string {
     'Code Type',
     'Favorite',
     'Source',
+    'Note',
     'Content',
   ];
   const rows = records.map((rec) =>
@@ -181,6 +182,7 @@ export function exportHistoryToCsv(records: ScanRecord[]): string {
       rec.parsed.formatLabel,
       rec.favorite ? 'Yes' : 'No',
       rec.source,
+      rec.note ?? '',
       rec.rawValue,
     ]
       .map(sanitizeCsvCell)

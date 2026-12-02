@@ -1,18 +1,17 @@
 {
   "name": "MumScan",
   "short_name": "MumScan",
-  "description": "Whiskey Cream light-theme QR, barcode, ingredient & global product scanner for Web, Mac, iPhone 13+, and Android.",
+  "description": "Easy QR code, barcode, ingredient, nutrition, and price scanner.",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#FAF2E6",
   "theme_color": "#7A4B2A",
   "orientation": "portrait-primary",
   "icons": [
-    {
-      "src": "./favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

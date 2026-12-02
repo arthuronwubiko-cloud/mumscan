@@ -37,6 +37,8 @@ export type ProductSourceName =
   | 'UPC Global Catalog'
   | 'OpenFDA OTC Registry'
   | 'Open Library'
+  | 'Wikidata'
+  | 'My Saved Product'
   | 'Multi-Source Catalog';
 
 export interface OpenFoodFactsProduct {
@@ -139,6 +141,12 @@ export interface RawBookItem {
   coverUrl?: string;
 }
 
+export interface RawWikidataItem {
+  label?: string;
+  description?: string;
+  qid?: string;
+}
+
 interface RawOpenProductResponse {
   status?: number;
   product?: RawProductFields;
@@ -160,6 +168,7 @@ interface ServerlessProductApiPayload {
   upcItem: RawUpcItem | null;
   fdaDrug?: RawFdaDrug | null;
   bookItem?: RawBookItem | null;
+  wikidataItem?: RawWikidataItem | null;
 }
 
 interface ServerlessSearchApiPayload {
@@ -629,10 +638,11 @@ export function mergeExternalProductSources(
   upcItem: RawUpcItem | null,
   fdaDrug?: RawFdaDrug | null,
   bookItem?: RawBookItem | null,
+  wikidataItem?: RawWikidataItem | null,
 ): OpenFoodFactsProduct {
   const gs1Origin = decodeGs1CountryPrefix(barcode);
 
-  if (!openFactsProduct && !upcItem && !fdaDrug && !bookItem) {
+  if (!openFactsProduct && !upcItem && !fdaDrug && !bookItem && !wikidataItem?.label) {
     return {
       code: barcode,
       found: false,
@@ -678,7 +688,7 @@ export function mergeExternalProductSources(
   const fdaName = fdaDrug?.brandName || fdaDrug?.genericName;
   const bookName = bookItem?.title;
 
-  let mergedName = baseName || bookName || fdaName || upcTitle;
+  let mergedName = baseName || bookName || fdaName || upcTitle || wikidataItem?.label;
   if (
     baseName &&
     upcTitle &&
@@ -728,6 +738,7 @@ export function mergeExternalProductSources(
     upcItem ? 'UPC Global Catalog' : null,
     fdaDrug ? 'OpenFDA OTC Registry' : null,
     bookItem ? 'Open Library' : null,
+    wikidataItem?.label ? 'Wikidata' : null,
   ].filter((s): s is ProductSourceName => Boolean(s));
 
   const sourceName: ProductSourceName =
@@ -737,6 +748,7 @@ export function mergeExternalProductSources(
     upcItem?.description?.trim() ||
     bookItem?.subjects?.slice(0, 4).join(' · ') ||
     fdaDrug?.purpose?.trim() ||
+    wikidataItem?.description?.trim() ||
     undefined;
 
   const usageSummary = fdaDrug?.indications?.trim() || undefined;
@@ -872,6 +884,7 @@ export async function lookupProductByBarcode(
           payload.upcItem,
           payload.fdaDrug,
           payload.bookItem,
+          payload.wikidataItem,
         );
         if (merged.found) {
           writePersistentCache(cleanCode, merged);
@@ -1053,4 +1066,37 @@ export async function searchGlobalCatalog(
   }
 
   return merged.slice(0, 24);
+}
+
+/**
+ * Lets the user teach MumScan about a local/store-brand barcode that public registries don't list.
+ * Saved to memory + IndexedDB so the next scan of that barcode shows it instantly, offline.
+ */
+export function saveCustomProduct(
+  barcode: string,
+  details: { name: string; brand?: string; ingredients?: string; notes?: string },
+): OpenFoodFactsProduct {
+  const ingredientsRaw = details.ingredients?.trim() || undefined;
+  const product: OpenFoodFactsProduct = {
+    code: barcode,
+    found: true,
+    fromCache: true,
+    sourceName: 'My Saved Product',
+    classification: 'Saved by You',
+    gs1Origin: decodeGs1CountryPrefix(barcode),
+    isAlcoholic: /\b(alcohol|ethanol|whisk(e)?y|vodka|wine|beer|rum|gin)\b/i.test(
+      `${details.name} ${ingredientsRaw ?? ''}`,
+    ),
+    name: details.name.trim().slice(0, 120),
+    brand: details.brand?.trim().slice(0, 80) || undefined,
+    description: details.notes?.trim().slice(0, 300) || undefined,
+    storeOffers: [],
+    retailStores: [],
+    highlights: ['Saved on this device by you'],
+    ingredientsRaw,
+    ingredientBreakdown: parseIngredientsWithFunctions(ingredientsRaw),
+    allergens: [],
+  };
+  writePersistentCache(barcode, product);
+  return product;
 }

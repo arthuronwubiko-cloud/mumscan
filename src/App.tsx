@@ -17,6 +17,7 @@ import {
   saveTextSizePreference,
 } from './core/storage';
 import { detectRuntimeTarget, triggerHaptic } from './platform/bridge';
+import { playScanChime } from './core/sound';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ScannerView } from './components/ScannerView';
@@ -139,6 +140,7 @@ export function App() {
         source,
       };
       triggerHaptic(35);
+      if (source !== 'sample') playScanChime();
       setActiveRecord(record);
       setHistory((prev) => [record, ...prev].slice(0, 5000));
     },
@@ -201,6 +203,11 @@ export function App() {
   const handleDeleteRecord = (id: string) => {
     setHistory((prev) => prev.filter((item) => item.id !== id));
     setActiveRecord((prev) => (prev && prev.id === id ? null : prev));
+  };
+
+  const handleUpdateNote = (id: string, note: string) => {
+    setHistory((prev) => prev.map((item) => (item.id === id ? { ...item, note } : item)));
+    setActiveRecord((prev) => (prev && prev.id === id ? { ...prev, note } : prev));
   };
 
   const navItems: Array<{
@@ -330,6 +337,7 @@ export function App() {
 
                 {activeTab === 'create' && (
                   <GeneratorView
+                    appLanguage={appLanguage}
                     onSendToScanner={(payload) => {
                       handleScanCaptured(payload, 'QR_CODE', 'sample');
                       setActiveTab('scan');
@@ -341,6 +349,7 @@ export function App() {
 
                 {activeTab === 'history' && (
                   <HistoryView
+                    appLanguage={appLanguage}
                     records={history}
                     onInspect={(rec) => {
                       setActiveRecord(rec);
@@ -348,6 +357,7 @@ export function App() {
                     }}
                     onToggleFavorite={handleToggleFavorite}
                     onDeleteRecord={handleDeleteRecord}
+                    onUpdateNote={handleUpdateNote}
                     onClearAll={() => {
                       setHistory([]);
                       setActiveRecord(null);
@@ -356,7 +366,9 @@ export function App() {
                   />
                 )}
 
-                {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
+                {activeTab === 'platforms' && (
+                  <PlatformOverview appLanguage={appLanguage} onNotify={notify} />
+                )}
               </Suspense>
             )}
           </ErrorBoundary>

@@ -19,6 +19,7 @@ import {
   getLanguageDisplayName,
 } from '../core/translator';
 import type { AppLanguage, ScanFormat, ScanSource } from '../types/scan';
+import { getLabels } from '../core/uiLabels';
 import { SkeletonCard } from './SkeletonCard';
 
 interface CatalogViewProps {
@@ -40,6 +41,7 @@ export function CatalogView({
   onSelectBarcode,
   onNotify,
 }: CatalogViewProps) {
+  const labels = getLabels(appLanguage);
   const cameraPhotoRef = useRef<HTMLInputElement | null>(null);
   const libraryPhotoRef = useRef<HTMLInputElement | null>(null);
 
@@ -65,7 +67,7 @@ export function CatalogView({
     setLensTranslated('');
     setLensStage('Reading photo...');
     try {
-      const outcome = await analyzePhotoInApp(file, (step) => setLensStage(step));
+      const outcome = await analyzePhotoInApp(file, (step) => setLensStage(step), appLanguage);
       setLensResult(outcome);
       if (outcome.ocrText) {
         setTranslateInput(outcome.ocrText);
@@ -137,7 +139,7 @@ export function CatalogView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* Photo Reader */}
       <section className="panel-card">
-        <h2 className="section-heading">Read a Label from a Photo</h2>
+        <h2 className="section-heading">{labels.photoHeading}</h2>
         <p className="section-lead">
           Take or pick a photo of any bottle, tin, soap, perfume, or medicine box. MumScan reads
           the printed label, explains what each ingredient does, and translates foreign text.
@@ -151,7 +153,7 @@ export function CatalogView({
             onClick={() => cameraPhotoRef.current?.click()}
           >
             <Camera size={18} />
-            Take Photo
+            {labels.takePhoto}
           </button>
           <button
             type="button"
@@ -160,7 +162,7 @@ export function CatalogView({
             onClick={() => libraryPhotoRef.current?.click()}
           >
             <ImagePlus size={18} />
-            Pick from Photos
+            {labels.pickFromPhotos}
           </button>
         </div>
 
@@ -393,7 +395,7 @@ export function CatalogView({
 
       {/* Product Search */}
       <section className="panel-card">
-        <h2 className="section-heading">Search for a Product</h2>
+        <h2 className="section-heading">{labels.searchHeading}</h2>
         <p className="section-lead">
           Type any item name or barcode number to look up nutrition facts, ingredients, and prices.
         </p>
@@ -414,7 +416,7 @@ export function CatalogView({
           />
           <button type="submit" className="btn btn-primary" disabled={isSearching}>
             {isSearching ? <Loader2 size={18} className="spin-icon" /> : <Search size={18} />}
-            {isSearching ? 'Searching...' : 'Search Catalogs'}
+            {isSearching ? 'Searching...' : labels.searchButton}
           </button>
         </form>
 
@@ -540,7 +542,7 @@ export function CatalogView({
             </span>
           )}
         </div>
-        <h2 className="section-heading">Label &amp; Ingredient Translator</h2>
+        <h2 className="section-heading">{labels.translatorHeading}</h2>
         <p className="section-lead">
           Automatically identifies 7 core languages (English, Spanish, Japanese, Chinese, French,
           Portuguese, Arabic) plus additional languages when connected.
@@ -591,7 +593,7 @@ export function CatalogView({
             onClick={() => void handleTranslate()}
           >
             <Languages size={18} />
-            {isTranslating ? 'Translating...' : 'Detect Language & Translate'}
+            {isTranslating ? 'Translating...' : labels.translateBtn}
           </button>
         </div>
         {isTranslating && (

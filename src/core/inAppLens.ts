@@ -184,10 +184,25 @@ async function classifyImageWithMobileNet(img: HTMLImageElement): Promise<Visual
   }
 }
 
-async function readTextWithTesseract(source: string): Promise<string> {
+const TESSERACT_LANG: Record<string, string> = {
+  es: 'spa',
+  ja: 'jpn',
+  zh: 'chi_sim',
+  fr: 'fra',
+  pt: 'por',
+  ar: 'ara',
+};
+
+/** English is always included (most labels carry it); the app language is added when different. */
+export function ocrLanguagesFor(appLanguage: string): string {
+  const extra = TESSERACT_LANG[appLanguage];
+  return extra ? `eng+${extra}` : 'eng';
+}
+
+async function readTextWithTesseract(source: string, languages = 'eng'): Promise<string> {
   try {
     const tesseract = await import('tesseract.js');
-    const result = await tesseract.recognize(source, 'eng');
+    const result = await tesseract.recognize(source, languages);
     return result.data?.text?.trim() ?? '';
   } catch {
     return '';
@@ -242,6 +257,7 @@ export async function fetchWikipediaOverview(
 export async function analyzePhotoInApp(
   file: File | Blob,
   onProgress?: (step: string) => void,
+  appLanguage = 'en',
 ): Promise<InAppLensResult> {
   onProgress?.('Checking for barcodes or QR codes...');
   let barcode: { rawValue: string; format: ScanFormat } | undefined;
@@ -259,8 +275,14 @@ export async function analyzePhotoInApp(
   const img = await loadImage(previewUrl);
   const [predictions, ocrText] = await Promise.all([
     classifyImageWithMobileNet(img),
-    readTextWithTesseract(previewUrl),
+    readTextWithTesseract(previewUrl, ocrLanguagesFor(appLanguage)),
   ]);
+
+  try {
+    window.sessionStorage.setItem('mumscan_last_label_text', ocrText);
+  } catch {
+    // ignore storage errors
+  }
 
   onProgress?.('Matching ingredients & worldwide catalogs...');
   const ingredientsSnippet = extractIngredientsSnippet(ocrText);

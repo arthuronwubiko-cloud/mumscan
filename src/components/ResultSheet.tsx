@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   Camera,
   CheckCircle2,
   Copy,
@@ -8,27 +9,44 @@ import {
   Eye,
   EyeOff,
   Languages,
+  Link2,
   Mail,
   MapPin,
   MessageSquare,
   Phone,
   QrCode,
+  Save,
   Share2,
   ShieldAlert,
   ShieldCheck,
   Star,
   Store,
   Trash2,
+  UserPlus,
+  Volume2,
+  VolumeX,
   Wifi,
 } from 'lucide-react';
-import { lookupProductByBarcode, type OpenFoodFactsProduct } from '../core/productLookup';
+import { icsForDownload, safeFileName, vcardForDownload } from '../core/exports';
+import { extractIngredientsSnippet } from '../core/inAppLens';
+import { previewShortLink, type ShortLinkPreview } from '../core/linkPreview';
+import { LEVEL_LABEL, nutrientLevel, type NutrientLevel } from '../core/nutrition';
+import { findSensitivityMatches, loadSensitivities } from '../core/preferences';
+import {
+  lookupProductByBarcode,
+  saveCustomProduct,
+  type OpenFoodFactsProduct,
+} from '../core/productLookup';
+import { analyzeUrlSafety, isShortenerHost } from '../core/safety';
+import { isSpeechSupported, speakText, stopSpeaking } from '../core/speech';
 import {
   autoTranslateText,
   detectTextLanguage,
   getLanguageDisplayName,
 } from '../core/translator';
-import type { AppLanguage, ScanRecord } from '../types/scan';
-import { copyText, openExternalSafe, shareContent } from '../platform/bridge';
+import { getLabels } from '../core/uiLabels';
+import type { AppLanguage, ScanRecord, SafetyReport } from '../types/scan';
+import { copyText, downloadFile, openExternalSafe, shareContent } from '../platform/bridge';
 import { SkeletonCard } from './SkeletonCard';
 
 interface ResultSheetProps {
@@ -40,6 +58,12 @@ interface ResultSheetProps {
   onNotify: (message: string) => void;
 }
 
+interface NutritionCell {
+  label: string;
+  value: string;
+  level?: NutrientLevel;
+}
+
 export function ResultSheet({
   appLanguage,
   record,
@@ -48,9 +72,19 @@ export function ResultSheet({
   onOpenLens,
   onNotify,
 }: ResultSheetProps) {
+  const labels = getLabels(appLanguage);
   const [showWifiPassword, setShowWifiPassword] = useState(false);
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [shortPreview, setShortPreview] = useState<{
+    status: 'idle' | 'loading' | 'done' | 'error';
+    data?: ShortLinkPreview;
+    safety?: SafetyReport;
+  }>({ status: 'idle' });
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveIngredients, setSaveIngredients] = useState('');
   const [productLookup, setProductLookup] = useState<{
     status: 'idle' | 'loading' | 'loaded' | 'error';
     data?: OpenFoodFactsProduct;
@@ -58,10 +92,16 @@ export function ResultSheet({
   }>({ status: 'idle' });
 
   const productCode = record?.parsed.product?.code;
+  const recordId = record?.id;
 
   useEffect(() => {
     setShowWifiPassword(false);
     setTranslatedText(null);
+    setShortPreview({ status: 'idle' });
+    setShowSaveForm(false);
+    setSaveName('');
+    stopSpeaking();
+    setIsSpeaking(false);
     if (!productCode) {
       setProductLookup({ status: 'idle' });
       return;
@@ -86,7 +126,9 @@ export function ResultSheet({
       });
 
     return () => controller.abort();
-  }, [productCode]);
+  }, [productCode, recordId]);
+
+  useEffect(() => () => stopSpeaking(), []);
 
   if (!record) {
     return (
@@ -94,10 +136,10 @@ export function ResultSheet({
         <div className="chip-row">
           <span className="pill pill-accent">
             <ShieldCheck size={16} />
-            Ready to Scan
+            {labels.readyToScan}
           </span>
         </div>
-        <h2 className="section-heading">Your scan results appear here</h2>
+        <h2 className="section-heading">{labels.resultsHeading}</h2>
         <p className="section-lead">
           Website links are checked for safety before anything opens, and barcodes load nutrition,
           ingredients, and store prices right on this page.
@@ -170,22 +212,37 @@ export function ResultSheet({
 
   const productData = productLookup.data;
   const nutrition = productData?.nutritionFacts;
-  const nutritionCells: Array<{ label: string; value: string }> = [];
+  const sensitivityHits =
+    productData?.found ? findSensitivityMatches(productData, loadSensitivities()) : [];
+
+  const nutritionCells: NutritionCell[] = [];
   if (nutrition) {
     if (nutrition.energyKcal !== undefined) {
       nutritionCells.push({ label: 'Calories (100g)', value: `${nutrition.energyKcal} kcal` });
     }
     if (nutrition.fat !== undefined) {
-      nutritionCells.push({ label: 'Fat', value: `${nutrition.fat} g` });
+      nutritionCells.push({
+        label: 'Fat',
+        value: `${nutrition.fat} g`,
+        level: nutrientLevel('fat', nutrition.fat),
+      });
     }
     if (nutrition.saturatedFat !== undefined) {
-      nutritionCells.push({ label: 'Sat. Fat', value: `${nutrition.saturatedFat} g` });
+      nutritionCells.push({
+        label: 'Sat. Fat',
+        value: `${nutrition.saturatedFat} g`,
+        level: nutrientLevel('saturatedFat', nutrition.saturatedFat),
+      });
     }
     if (nutrition.carbs !== undefined) {
       nutritionCells.push({ label: 'Carbs', value: `${nutrition.carbs} g` });
     }
     if (nutrition.sugars !== undefined) {
-      nutritionCells.push({ label: 'Sugars', value: `${nutrition.sugars} g` });
+      nutritionCells.push({
+        label: 'Sugars',
+        value: `${nutrition.sugars} g`,
+        level: nutrientLevel('sugars', nutrition.sugars),
+      });
     }
     if (nutrition.fiber !== undefined) {
       nutritionCells.push({ label: 'Fiber', value: `${nutrition.fiber} g` });
@@ -194,9 +251,87 @@ export function ResultSheet({
       nutritionCells.push({ label: 'Protein', value: `${nutrition.protein} g` });
     }
     if (nutrition.salt !== undefined) {
-      nutritionCells.push({ label: 'Salt', value: `${nutrition.salt} g` });
+      nutritionCells.push({
+        label: 'Salt',
+        value: `${nutrition.salt} g`,
+        level: nutrientLevel('salt', nutrition.salt),
+      });
     }
   }
+
+  const buildSpokenSummary = (): string => {
+    if (productData?.found) {
+      const parts = [productData.name ?? parsed.title];
+      if (productData.brand) parts.push(`by ${productData.brand}`);
+      if (productData.isAlcoholic) parts.push('This product contains alcohol.');
+      if (sensitivityHits.length > 0) {
+        parts.push(`Warning. It may contain ${sensitivityHits.join(', ')}.`);
+      }
+      if (nutrition?.energyKcal !== undefined) {
+        parts.push(`${nutrition.energyKcal} calories per 100 grams.`);
+      }
+      if (productData.priceRange) parts.push(`Typical price ${productData.priceRange}.`);
+      if (productData.safetyWarnings) parts.push(`Label warning. ${productData.safetyWarnings.slice(0, 200)}`);
+      return parts.join('. ');
+    }
+    if (safety) return `${parsed.title}. ${safety.summary}`;
+    return `${parsed.title}. ${parsed.subtitle}`;
+  };
+
+  const handleToggleSpeak = () => {
+    if (isSpeaking) {
+      stopSpeaking();
+      setIsSpeaking(false);
+      return;
+    }
+    const spoken = translatedText ?? buildSpokenSummary();
+    const ok = speakText(spoken, translatedText ? appLanguage : appLanguage, () => setIsSpeaking(false));
+    if (ok) {
+      setIsSpeaking(true);
+    } else {
+      onNotify('Read aloud is not available on this browser.');
+    }
+  };
+
+  const handleRevealShortLink = async () => {
+    setShortPreview({ status: 'loading' });
+    try {
+      const data = await previewShortLink(record.rawValue);
+      setShortPreview({ status: 'done', data, safety: analyzeUrlSafety(data.finalUrl) });
+    } catch (err) {
+      setShortPreview({ status: 'error' });
+      onNotify(err instanceof Error ? err.message : 'Could not check that short link.');
+    }
+  };
+
+  const openSaveForm = () => {
+    let prefill = '';
+    try {
+      const lastText = window.sessionStorage.getItem('mumscan_last_label_text') || '';
+      prefill = extractIngredientsSnippet(lastText) ?? '';
+    } catch {
+      prefill = '';
+    }
+    setSaveIngredients(prefill);
+    setShowSaveForm(true);
+  };
+
+  const handleSaveCustom = () => {
+    if (!parsed.product || !saveName.trim()) {
+      onNotify('Please type the product name first.');
+      return;
+    }
+    const saved = saveCustomProduct(parsed.product.code, {
+      name: saveName,
+      ingredients: saveIngredients,
+    });
+    setProductLookup({ status: 'loaded', data: saved });
+    setShowSaveForm(false);
+    onNotify('Saved. Scanning this barcode again will show these details instantly.');
+  };
+
+  const canSpeak = isSpeechSupported();
+  const isShortLink = parsed.kind === 'url' && safety ? isShortenerHost(safety.host) : false;
 
   return (
     <section className="panel-card" aria-live="polite">
@@ -223,6 +358,16 @@ export function ResultSheet({
           : parsed.subtitle}
       </p>
 
+      {sensitivityHits.length > 0 && (
+        <div className="safety-banner is-danger" role="alert">
+          <div className="safety-header">
+            <ShieldAlert size={20} />
+            <span>{labels.sensitivityWarning}</span>
+          </div>
+          <p style={{ margin: '6px 0 0', fontWeight: 600 }}>{sensitivityHits.join(', ')}</p>
+        </div>
+      )}
+
       {safety && (
         <div className={`safety-banner is-${safety.level}`}>
           <div className="safety-header">
@@ -247,14 +392,61 @@ export function ResultSheet({
         </div>
       )}
 
+      {isShortLink && (
+        <div className="subcard-panel" style={{ marginBottom: 12 }}>
+          <div className="subcard-head">
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Link2 size={16} color="var(--accent-primary)" />
+              Where does this short link go?
+            </strong>
+            {shortPreview.status !== 'done' && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ minHeight: 40, padding: '6px 12px' }}
+                disabled={shortPreview.status === 'loading'}
+                onClick={() => void handleRevealShortLink()}
+              >
+                {shortPreview.status === 'loading' ? 'Checking...' : 'Reveal Real Destination'}
+              </button>
+            )}
+          </div>
+          {shortPreview.status === 'done' && shortPreview.data && shortPreview.safety && (
+            <>
+              <div className="mono-box" style={{ margin: '0 0 8px' }}>
+                {shortPreview.data.finalUrl}
+              </div>
+              <div className={`safety-banner is-${shortPreview.safety.level}`} style={{ margin: 0 }}>
+                <strong>{shortPreview.safety.summary}</strong>
+                {shortPreview.safety.warnings.length > 0 && (
+                  <ul className="safety-list">
+                    {shortPreview.safety.warnings.map((w) => (
+                      <li key={w}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {shortPreview.safety.level !== 'danger' && (
+                <div className="btn-row" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleOpen(shortPreview.data!.finalUrl)}
+                  >
+                    <ExternalLink size={18} />
+                    Open Real Destination
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {parsed.product && (
         <div style={{ margin: '14px 0' }}>
           {productLookup.status === 'loading' && (
-            <SkeletonCard
-              compact
-              title="Looking up product details and store prices..."
-              rows={3}
-            />
+            <SkeletonCard compact title="Looking up product details and store prices..." rows={3} />
           )}
 
           {productLookup.status === 'loaded' && productData?.found && (
@@ -274,7 +466,9 @@ export function ResultSheet({
                     <div className="chip-row" style={{ marginBottom: 8 }}>
                       <span className="pill pill-accent">{productData.classification}</span>
                       <span className="pill">
-                        {productData.fromCache ? 'Saved Offline' : productData.sourceName}
+                        {productData.fromCache && productData.sourceName !== 'My Saved Product'
+                          ? 'Saved Offline'
+                          : productData.sourceName}
                       </span>
                       {productData.gs1Origin && (
                         <span className="pill">Origin: {productData.gs1Origin}</span>
@@ -344,11 +538,10 @@ export function ResultSheet({
                   </div>
                 </div>
 
-                {/* In-App Food & Nutrition Facts */}
                 {(nutritionCells.length > 0 || nutrition?.servingSize) && (
                   <div className="subcard-panel">
                     <div className="subcard-head">
-                      <strong>Nutrition &amp; Food Facts</strong>
+                      <strong>{labels.nutritionHeading}</strong>
                       {nutrition?.servingSize && (
                         <span className="pill">Serving: {nutrition.servingSize}</span>
                       )}
@@ -356,9 +549,17 @@ export function ResultSheet({
                     {nutritionCells.length > 0 && (
                       <div className="nutrition-grid">
                         {nutritionCells.map((cell) => (
-                          <div key={cell.label} className="nutrition-cell">
+                          <div
+                            key={cell.label}
+                            className={`nutrition-cell ${cell.level ? `level-${cell.level}` : ''}`}
+                          >
                             <span className="nutrition-label">{cell.label}</span>
                             <strong className="nutrition-val">{cell.value}</strong>
+                            {cell.level && (
+                              <span className={`level-tag level-tag-${cell.level}`}>
+                                {LEVEL_LABEL[cell.level]}
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -366,7 +567,6 @@ export function ResultSheet({
                   </div>
                 )}
 
-                {/* In-App Store Prices & Retailers */}
                 {(productData.storeOffers.length > 0 ||
                   productData.priceRange ||
                   productData.retailStores.length > 0) && (
@@ -374,7 +574,7 @@ export function ResultSheet({
                     <div className="subcard-head">
                       <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <Store size={16} color="var(--accent-primary)" />
-                        Store Price Comparison
+                        {labels.storePrices}
                       </strong>
                       {productData.priceRange && (
                         <span className="pill pill-accent">Range: {productData.priceRange}</span>
@@ -414,7 +614,7 @@ export function ResultSheet({
                 {productData.ingredientBreakdown.length > 0 && (
                   <div>
                     <strong style={{ display: 'block', marginBottom: 6 }}>
-                      Ingredients &amp; What Each Does ({productData.ingredientBreakdown.length}):
+                      {labels.ingredientsHeading} ({productData.ingredientBreakdown.length}):
                     </strong>
                     <div className="detail-grid" style={{ margin: 0 }}>
                       {productData.ingredientBreakdown.map((item) => (
@@ -450,15 +650,63 @@ export function ResultSheet({
                 )}
               </div>
               <p style={{ margin: '0 0 12px', color: 'var(--text-primary)' }}>
-                We couldn&apos;t find barcode <code>{parsed.product.code}</code> automatically.
-                Take a photo of the front or back label and MumScan will read the ingredients for
-                you.
+                We couldn&apos;t find barcode <code>{parsed.product.code}</code> automatically. Take
+                a photo of the label, or type the details yourself and MumScan will remember them.
               </p>
-              {onOpenLens && (
-                <button type="button" className="btn btn-primary" onClick={onOpenLens}>
-                  <Camera size={18} />
-                  Take Photo of Label
-                </button>
+
+              {!showSaveForm ? (
+                <div className="btn-row">
+                  {onOpenLens && (
+                    <button type="button" className="btn btn-primary" onClick={onOpenLens}>
+                      <Camera size={18} />
+                      {labels.takeLabelPhoto}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-secondary" onClick={openSaveForm}>
+                    <Save size={18} />
+                    Save It Myself
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div className="field-group">
+                    <label htmlFor="custom-name" className="field-label">
+                      Product name
+                    </label>
+                    <input
+                      id="custom-name"
+                      className="input"
+                      value={saveName}
+                      onChange={(e) => setSaveName(e.target.value)}
+                      placeholder="e.g. Mum's shea body cream"
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label htmlFor="custom-ingredients" className="field-label">
+                      Ingredients (optional)
+                    </label>
+                    <textarea
+                      id="custom-ingredients"
+                      className="textarea"
+                      value={saveIngredients}
+                      onChange={(e) => setSaveIngredients(e.target.value)}
+                      placeholder="Water, Shea Butter, Glycerin..."
+                    />
+                  </div>
+                  <div className="btn-row">
+                    <button type="button" className="btn btn-primary" onClick={handleSaveCustom}>
+                      <Save size={18} />
+                      Save to This Barcode
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => setShowSaveForm(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -472,7 +720,7 @@ export function ResultSheet({
               {onOpenLens && (
                 <button type="button" className="btn btn-secondary" onClick={onOpenLens}>
                   <Camera size={18} />
-                  Take Photo of Label
+                  {labels.takeLabelPhoto}
                 </button>
               )}
             </div>
@@ -534,6 +782,36 @@ export function ResultSheet({
         </div>
       )}
 
+      {parsed.calendar && (
+        <div className="detail-grid">
+          <div className="detail-row">
+            <span className="detail-label">
+              <Calendar size={15} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+              Event
+            </span>
+            <span className="detail-value">{parsed.calendar.title}</span>
+          </div>
+          {parsed.calendar.start && (
+            <div className="detail-row">
+              <span className="detail-label">Starts</span>
+              <span className="detail-value">{parsed.calendar.start}</span>
+            </div>
+          )}
+          {parsed.calendar.end && (
+            <div className="detail-row">
+              <span className="detail-label">Ends</span>
+              <span className="detail-value">{parsed.calendar.end}</span>
+            </div>
+          )}
+          {parsed.calendar.location && (
+            <div className="detail-row">
+              <span className="detail-label">Where</span>
+              <span className="detail-value">{parsed.calendar.location}</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {parsed.email && (
         <div className="detail-grid">
           <div className="detail-row">
@@ -561,6 +839,13 @@ export function ResultSheet({
       )}
 
       <div className="btn-row">
+        {canSpeak && (
+          <button type="button" className="btn btn-secondary" onClick={handleToggleSpeak}>
+            {isSpeaking ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            {isSpeaking ? labels.stopReading : labels.readAloud}
+          </button>
+        )}
+
         {translatableSource && detectedLang !== appLanguage && (
           <button
             type="button"
@@ -582,7 +867,7 @@ export function ResultSheet({
             onClick={() => void handleOpen(record.rawValue)}
           >
             <ExternalLink size={18} />
-            {safety?.level === 'caution' ? 'Open Website Anyway' : 'Open Website'}
+            {safety?.level === 'caution' ? `${labels.openWebsite} Anyway` : labels.openWebsite}
           </button>
         )}
 
@@ -659,6 +944,42 @@ export function ResultSheet({
           </button>
         )}
 
+        {parsed.contact && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              downloadFile(
+                safeFileName(parsed.contact!.name, 'vcf'),
+                vcardForDownload(record.rawValue, parsed.contact!),
+                'text/vcard;charset=utf-8',
+              );
+              onNotify('Contact file saved. Open it to add to your contacts.');
+            }}
+          >
+            <UserPlus size={18} />
+            Save Contact
+          </button>
+        )}
+
+        {parsed.calendar && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              downloadFile(
+                safeFileName(parsed.calendar!.title, 'ics'),
+                icsForDownload(record.rawValue, parsed.calendar!),
+                'text/calendar;charset=utf-8',
+              );
+              onNotify('Event file saved. Open it to add to your calendar.');
+            }}
+          >
+            <Calendar size={18} />
+            Add to Calendar
+          </button>
+        )}
+
         {parsed.contact?.phone && (
           <button
             type="button"
@@ -676,12 +997,12 @@ export function ResultSheet({
           onClick={() => void handleCopy(record.rawValue)}
         >
           <Copy size={18} />
-          Copy
+          {labels.copy}
         </button>
 
         <button type="button" className="btn btn-outline" onClick={() => void handleShare()}>
           <Share2 size={18} />
-          Share
+          {labels.share}
         </button>
 
         <button
@@ -690,12 +1011,12 @@ export function ResultSheet({
           onClick={() => onToggleFavorite(record.id)}
         >
           <Star size={18} fill={record.favorite ? 'currentColor' : 'none'} />
-          {record.favorite ? 'Favorited' : 'Save Favorite'}
+          {record.favorite ? labels.favorited : labels.saveFavorite}
         </button>
 
         <button type="button" className="btn btn-outline" onClick={onClearCurrent}>
           <Trash2 size={18} />
-          Clear
+          {labels.clear}
         </button>
       </div>
     </section>

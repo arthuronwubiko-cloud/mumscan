@@ -1103,3 +1103,89 @@ textarea:focus-visible {
     animation: none;
   }
 }
+
+/* Traffic-light nutrition levels (text label always shown, not color alone) */
+.level-tag {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  font-size: calc(0.72rem * var(--font-scale));
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.level-tag-low {
+  background: var(--status-safe-bg);
+  color: var(--status-safe);
+  border-color: var(--status-safe-border);
+}
+
+.level-tag-medium {
+  background: var(--status-caution-bg);
+  color: var(--status-caution);
+  border-color: var(--status-caution-border);
+}
+
+.level-tag-high {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border-color: var(--status-danger-border);
+}
+
+/* Camera zoom slider */
+.zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.zoom-row input[type='range'] {
+  flex: 1;
+  min-height: 44px;
+  accent-color: var(--accent-primary);
+}
+
+/* Compare table */
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(0.92rem * var(--font-scale));
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.compare-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+  width: 32%;
+}
+
+.note-box {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  font-size: max(16px, calc(16px * var(--font-scale)));
+  resize: vertical;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
