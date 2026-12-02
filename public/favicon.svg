@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="aegeanNight" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141B29" />
+      <stop offset="100%" stop-color="#0B0F17" />
+    </linearGradient>
+    <linearGradient id="hellenicGold" x1="40" y1="40" x2="216" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2D27A" />
+      <stop offset="100%" stop-color="#C99A2E" />
+    </linearGradient>
+  </defs>
+
+  <!-- Modern obsidian-Aegean rounded tile -->
+  <rect width="256" height="256" rx="56" fill="url(#aegeanNight)" />
+  <rect x="10" y="10" width="236" height="236" rx="48" stroke="url(#hellenicGold)" stroke-opacity="0.32" stroke-width="2.5" />
+
+  <!-- Subtle top & bottom modern Greek Meander (key) viewfinder brackets -->
+  <!-- Top-left Greek key corner -->
+  <path
+    d="M36 92V44C36 39.5817 39.5817 36 44 36H92V54H54V74H72V64"
+    stroke="url(#hellenicGold)"
+    stroke-width="7.5"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <!-- Top-right Greek key corner -->
+  <path
+    d="M220 92V44C220 39.5817 216.418 36 212 36H164V54H202V74H184V64"
+    stroke="url(#hellenicGold)"
+    stroke-width="7.5"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <!-- Bottom-left Greek key corner -->
+  <path
+    d="M36 164V212C36 216.418 39.5817 220 44 220H92V202H54V182H72V192"
+    stroke="url(#hellenicGold)"
+    stroke-width="7.5"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <!-- Bottom-right Greek key corner -->
+  <path
+    d="M220 164V212C220 216.418 216.418 220 212 220H164V202H202V182H184V192"
+    stroke="url(#hellenicGold)"
+    stroke-width="7.5"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+
+  <!-- Crisp modern architectural Marble Ivory "M" -->
+  <path
+    d="M72 178V78H97L128 131L159 78H184V178H161V115L134 161H122L95 115V178H72Z"
+    fill="#F5F2EB"
+  />
+  <!-- Sharp Hellenic Gold keystone diamond at the M valley -->
+  <polygon points="128,84 136,96 128,108 120,96" fill="url(#hellenicGold)" />
+</svg>

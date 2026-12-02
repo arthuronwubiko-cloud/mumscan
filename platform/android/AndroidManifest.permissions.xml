@@ -1,0 +1,8 @@
+<!--
+  Merge inside android/app/src/main/AndroidManifest.xml after running `npm run android:init`.
+  Requires Android Studio (or Gradle + Android SDK) to compile APK / AAB installers.
+-->
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-feature android:name="android.hardware.camera" android:required="false" />
+<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />

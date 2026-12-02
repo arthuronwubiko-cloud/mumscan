@@ -1,0 +1,414 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  ClipboardPaste,
+  Flashlight,
+  ImagePlus,
+  Layers,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { getStrings } from '../core/i18n';
+import {
+  decodeImageSource,
+  listVideoCameras,
+  startLiveScanner,
+  type CameraDeviceOption,
+  type LiveScannerSession,
+} from '../core/scannerEngine';
+import type { AppLanguage, ScanFormat, ScanRecord, ScanSource } from '../types/scan';
+import { ResultSheet } from './ResultSheet';
+
+interface ScannerViewProps {
+  appLanguage: AppLanguage;
+  activeRecord: ScanRecord | null;
+  onScanCaptured: (rawValue: string, format: ScanFormat, source: ScanSource, batchId?: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onClearCurrent: () => void;
+  onNotify: (message: string) => void;
+}
+
+export function ScannerView({
+  appLanguage,
+  activeRecord,
+  onScanCaptured,
+  onToggleFavorite,
+  onClearCurrent,
+  onNotify,
+}: ScannerViewProps) {
+  const strings = getStrings(appLanguage);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionRef = useRef<LiveScannerSession | null>(null);
+
+  const [isScanning, setIsScanning] = useState(false);
+  const [cameras, setCameras] = useState<CameraDeviceOption[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>('');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchCount, setBatchCount] = useState(0);
+  const [batchId, setBatchId] = useState<string | undefined>(undefined);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const stopCamera = useCallback(() => {
+    sessionRef.current?.stop();
+    sessionRef.current = null;
+    setIsScanning(false);
+    setTorchSupported(false);
+    setTorchOn(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sessionRef.current?.stop();
+    };
+  }, []);
+
+  const startCamera = useCallback(
+    async (overrideDeviceId?: string) => {
+      if (!videoRef.current) return;
+      stopCamera();
+      setCameraError(null);
+
+      try {
+        const targetId = overrideDeviceId ?? (selectedCameraId || undefined);
+        const session = await startLiveScanner(videoRef.current, targetId, {
+          cooldownMs: batchMode ? 1600 : 1200,
+          onDecode: (decoded) => {
+            onScanCaptured(decoded.rawValue, decoded.format, 'camera', batchMode ? batchId : undefined);
+            if (batchMode) {
+              setBatchCount((c) => c + 1);
+            } else {
+              stopCamera();
+            }
+          },
+          onError: (msg) => {
+            setCameraError(msg);
+            stopCamera();
+          },
+        });
+
+        sessionRef.current = session;
+        setIsScanning(true);
+        setTorchSupported(session.supportsTorch());
+
+        const available = await listVideoCameras();
+        setCameras(available);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Camera could not start. Check camera permission in Safari or System Settings.';
+        setCameraError(msg);
+        stopCamera();
+      }
+    },
+    [batchId, batchMode, onScanCaptured, selectedCameraId, stopCamera],
+  );
+
+  const handleToggleTorch = async () => {
+    if (!sessionRef.current) return;
+    const next = !torchOn;
+    const ok = await sessionRef.current.setTorch(next);
+    if (ok) {
+      setTorchOn(next);
+    } else {
+      onNotify('Flashlight is not available on this camera.');
+    }
+  };
+
+  const handleToggleBatchMode = () => {
+    const next = !batchMode;
+    setBatchMode(next);
+    if (next) {
+      setBatchCount(0);
+      setBatchId(`batch-${Date.now()}`);
+      onNotify('Scan Multiple Items turned on — keep pointing at codes one after another.');
+    } else {
+      setBatchId(undefined);
+    }
+  };
+
+  const handleImageFile = async (file: File) => {
+    try {
+      const decoded = await decodeImageSource(file);
+      onScanCaptured(decoded.rawValue, decoded.format, 'image');
+      onNotify('Found a code in your photo!');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not find a code in that photo.');
+    }
+  };
+
+  const handlePasteButton = async () => {
+    if (window.mumDesktop?.readClipboardImage) {
+      const dataUrl = await window.mumDesktop.readClipboardImage();
+      if (dataUrl) {
+        try {
+          const decoded = await decodeImageSource(dataUrl);
+          onScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
+          onNotify('Scanned the image from your clipboard!');
+          return;
+        } catch (err) {
+          onNotify(err instanceof Error ? err.message : 'No code found in clipboard image.');
+          return;
+        }
+      }
+      onNotify('Copy a screenshot or QR image first, then press Paste Image.');
+      return;
+    }
+
+    if (navigator.clipboard?.read) {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find((t) => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const decoded = await decodeImageSource(blob);
+            onScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
+            onNotify('Scanned the image from your clipboard!');
+            return;
+          }
+        }
+        onNotify('No image found in clipboard — you can also press Cmd+V anywhere.');
+      } catch {
+        onNotify('Tip: press Cmd+V anywhere in the window or use Scan from Photos.');
+      }
+    } else {
+      onNotify('Use Scan from Photos on this browser to pick a saved screenshot.');
+    }
+  };
+
+  return (
+    <div className="two-col-grid">
+      <section className="panel-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            marginBottom: 14,
+          }}
+        >
+          <div>
+            <h2 className="section-heading">{strings.scanHeading}</h2>
+            <p className="section-lead">{strings.scanLead}</p>
+          </div>
+          {batchMode && (
+            <span className="pill pill-accent">
+              <Layers size={15} />
+              Batch: {batchCount} scanned
+            </span>
+          )}
+        </div>
+
+        <div className="viewfinder-box">
+          <video ref={videoRef} className="viewfinder-video" playsInline muted />
+
+          {!isScanning && (
+            <div className="viewfinder-idle">
+              <ShieldCheck size={42} color="#6EE7B7" />
+              <h3 className="viewfinder-idle-title">Camera is resting</h3>
+              <p className="viewfinder-idle-sub">
+                Tap <strong>Start Camera Scan</strong> below, or choose a screenshot from your
+                Photos anytime.
+              </p>
+            </div>
+          )}
+
+          {isScanning && (
+            <div className="reticle-overlay" aria-hidden="true">
+              <div className="reticle-frame">
+                <span className="reticle-corner tl" />
+                <span className="reticle-corner tr" />
+                <span className="reticle-corner bl" />
+                <span className="reticle-corner br" />
+                <span className="reticle-laser" />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {cameraError && (
+          <div className="safety-banner is-caution" role="alert" style={{ marginBottom: 0 }}>
+            <strong>Camera Note:</strong> {cameraError}
+          </div>
+        )}
+
+        <div className="btn-row" style={{ marginTop: 14 }}>
+          {!isScanning ? (
+            <button type="button" className="btn btn-primary" onClick={() => void startCamera()}>
+              <Camera size={19} />
+              {strings.startCamera}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-warm" onClick={stopCamera}>
+              <CameraOff size={19} />
+              {strings.pauseCamera}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <ImagePlus size={19} />
+            {strings.scanPhotos}
+          </button>
+
+          <button type="button" className="btn btn-outline" onClick={() => void handlePasteButton()}>
+            <ClipboardPaste size={19} />
+            {strings.pasteImage}
+          </button>
+
+          <button
+            type="button"
+            className={`btn ${batchMode ? 'btn-warm' : 'btn-outline'}`}
+            onClick={handleToggleBatchMode}
+          >
+            <Layers size={18} />
+            {batchMode ? strings.batchOn : strings.batchOff}
+          </button>
+
+          {torchSupported && (
+            <button
+              type="button"
+              className={`btn ${torchOn ? 'btn-warm' : 'btn-outline'}`}
+              onClick={() => void handleToggleTorch()}
+            >
+              <Flashlight size={18} />
+              {torchOn ? 'Flashlight On' : 'Flashlight'}
+            </button>
+          )}
+        </div>
+
+        {cameras.length > 1 && (
+          <div className="field-group" style={{ marginTop: 14, marginBottom: 0 }}>
+            <label htmlFor="camera-select" className="field-label">
+              Choose Camera
+            </label>
+            <select
+              id="camera-select"
+              className="select"
+              value={selectedCameraId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedCameraId(nextId);
+                if (isScanning) {
+                  void startCamera(nextId);
+                }
+              }}
+            >
+              <option value="">Automatic (Rear Camera on iPhone)</option>
+              {cameras.map((cam) => (
+                <option key={cam.deviceId} value={cam.deviceId}>
+                  {cam.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          aria-label="Choose an image containing a QR code or barcode"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void handleImageFile(file);
+            }
+            e.target.value = '';
+          }}
+        />
+
+        <div
+          className={`dropzone ${isDragOver ? 'is-dragover' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) {
+              void handleImageFile(file);
+            }
+          }}
+        >
+          <span>
+            <strong>Mac Tip:</strong> Drag any screenshot here, or press <code>Cmd+V</code> to scan
+            a copied image.
+          </span>
+        </div>
+
+        <div className="sample-strip">
+          <p className="field-label" style={{ margin: '0 0 8px' }}>
+            <Sparkles size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+            Try how it looks with a one-tap example:
+          </p>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ minHeight: 42, padding: '6px 12px' }}
+              onClick={() =>
+                onScanCaptured('https://www.apple.com/iphone/', 'QR_CODE', 'sample')
+              }
+            >
+              Safe Website
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ minHeight: 42, padding: '6px 12px' }}
+              onClick={() =>
+                onScanCaptured('http://198.51.100.24/verify-card', 'QR_CODE', 'sample')
+              }
+            >
+              Suspicious Link Demo
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ minHeight: 42, padding: '6px 12px' }}
+              onClick={() =>
+                onScanCaptured('WIFI:T:WPA;S:FamilyGuestWiFi;P:GardenTea2026;;', 'QR_CODE', 'sample')
+              }
+            >
+              Guest Wi-Fi Card
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ minHeight: 42, padding: '6px 12px' }}
+              onClick={() =>
+                onScanCaptured('3017620422003', 'EAN_13', 'sample')
+              }
+            >
+              Grocery Barcode (EAN-13)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <ResultSheet
+        appLanguage={appLanguage}
+        record={activeRecord}
+        onToggleFavorite={onToggleFavorite}
+        onClearCurrent={onClearCurrent}
+        onNotify={onNotify}
+      />
+    </div>
+  );
+}

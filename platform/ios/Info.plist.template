@@ -1,0 +1,18 @@
+<!--
+  Merge these keys into ios/App/App/Info.plist after running `npm run ios:init` (requires Xcode).
+  Supports iPhone 13, 13 mini, 13 Pro, 13 Pro Max, and newer iOS 16+ models.
+-->
+<key>NSCameraUsageDescription</key>
+<string>MumCode Scan uses your iPhone camera to scan QR codes and product barcodes cleanly and privately.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>MumCode Scan lets you pick saved photos or screenshots containing a QR code to scan.</string>
+<key>NSPhotoLibraryAddUsageDescription</key>
+<string>MumCode Scan saves QR codes you create directly into your Photos library.</string>
+<key>UIRequiredDeviceCapabilities</key>
+<array>
+  <string>arm64</string>
+</array>
+<key>UIStatusBarStyle</key>
+<string>UIStatusBarStyleDarkContent</string>
+<key>UIViewControllerBasedStatusBarAppearance</key>
+<true/>

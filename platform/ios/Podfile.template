@@ -1,0 +1,4 @@
+# Merge or verify this deployment target inside ios/App/Podfile after running `npm run ios:init`.
+# iOS 16.0 supports iPhone 13, 13 mini, 13 Pro, 13 Pro Max, iPhone 14/15/16+, and current Apple devices.
+platform :ios, '16.0'
+use_frameworks!

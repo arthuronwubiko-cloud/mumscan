@@ -1,0 +1,361 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Globe2, History, Laptop, QrCode, ScanLine, Search, Type } from 'lucide-react';
+import { CORE_LANGUAGES, getStrings } from './core/i18n';
+import { parseScanPayload } from './core/parser';
+import { decodeImageSource } from './core/scannerEngine';
+import {
+  isOnboardingDone,
+  loadAppLanguage,
+  loadFontPreset,
+  loadScanHistory,
+  loadTextSizePreference,
+  markOnboardingDone,
+  saveAppLanguage,
+  saveFontPreset,
+  saveScanHistory,
+  saveTextSizePreference,
+} from './core/storage';
+import { detectRuntimeTarget, getRuntimeLabel, triggerHaptic } from './platform/bridge';
+import { CatalogView } from './components/CatalogView';
+import { GeneratorView } from './components/GeneratorView';
+import { HistoryView } from './components/HistoryView';
+import { OnboardingModal } from './components/OnboardingModal';
+import { PlatformOverview } from './components/PlatformOverview';
+import { ScannerView } from './components/ScannerView';
+import type {
+  AppLanguage,
+  AppTab,
+  FontPreset,
+  ScanFormat,
+  ScanRecord,
+  ScanSource,
+  TextSizePreference,
+} from './types/scan';
+
+const FONT_OPTIONS: Array<{ id: FontPreset; label: string }> = [
+  { id: 'editorial', label: 'Font: Whiskey Cream (Georgia & Segoe)' },
+  { id: 'segoe', label: 'Microsoft: Segoe UI' },
+  { id: 'calibri', label: 'Microsoft: Calibri' },
+  { id: 'cambria', label: 'Microsoft: Cambria' },
+  { id: 'georgia', label: 'Microsoft: Georgia' },
+  { id: 'verdana', label: 'Microsoft: Verdana' },
+  { id: 'trebuchet', label: 'Microsoft: Trebuchet MS' },
+  { id: 'tahoma', label: 'Microsoft: Tahoma' },
+  { id: 'arial', label: 'Microsoft: Arial' },
+  { id: 'times', label: 'Microsoft: Times New Roman' },
+  { id: 'consolas', label: 'Microsoft: Consolas' },
+];
+
+function createScanId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `scan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('scan');
+  const [history, setHistory] = useState<ScanRecord[]>(() => loadScanHistory());
+  const [activeRecord, setActiveRecord] = useState<ScanRecord | null>(() => loadScanHistory()[0] ?? null);
+  const [textSize, setTextSize] = useState<TextSizePreference>(() => loadTextSizePreference());
+  const [fontPreset, setFontPreset] = useState<FontPreset>(() => loadFontPreset());
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>(() => loadAppLanguage());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isOnboardingDone());
+  const [toast, setToast] = useState<string | null>(null);
+
+  const runtimeTarget = detectRuntimeTarget();
+  const isMacElectron = runtimeTarget === 'macos-desktop';
+  const strings = getStrings(appLanguage);
+
+  useEffect(() => {
+    document.documentElement.dataset.textSize = textSize;
+    saveTextSizePreference(textSize);
+  }, [textSize]);
+
+  useEffect(() => {
+    document.documentElement.dataset.fontPreset = fontPreset;
+    saveFontPreset(fontPreset);
+  }, [fontPreset]);
+
+  useEffect(() => {
+    const langMeta = CORE_LANGUAGES.find((l) => l.code === appLanguage);
+    document.documentElement.lang = appLanguage;
+    document.documentElement.dir = langMeta?.dir ?? 'ltr';
+    saveAppLanguage(appLanguage);
+  }, [appLanguage]);
+
+  useEffect(() => {
+    saveScanHistory(history);
+  }, [history]);
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const handleScanCaptured = useCallback(
+    (rawValue: string, format: ScanFormat, source: ScanSource, batchId?: string) => {
+      const parsed = parseScanPayload(rawValue, format);
+      const record: ScanRecord = {
+        id: createScanId(),
+        rawValue,
+        format,
+        parsed,
+        scannedAt: new Date().toISOString(),
+        favorite: false,
+        batchId,
+        source,
+      };
+      triggerHaptic(35);
+      setActiveRecord(record);
+      setHistory((prev) => [record, ...prev].slice(0, 500));
+    },
+    [],
+  );
+
+  // Global Cmd+V / Ctrl+V image paste anywhere in the app
+  useEffect(() => {
+    const handlePaste = async (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          try {
+            const decoded = await decodeImageSource(blob);
+            handleScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
+            setActiveTab('scan');
+            notify('Scanned the QR or barcode from your pasted image!');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'No code found in pasted image.');
+          }
+          break;
+        }
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [handleScanCaptured, notify]);
+
+  // Electron macOS Cmd+Shift+V menu shortcut hook
+  useEffect(() => {
+    if (!window.mumDesktop?.onClipboardScanShortcut) return;
+    return window.mumDesktop.onClipboardScanShortcut(async () => {
+      const dataUrl = await window.mumDesktop?.readClipboardImage();
+      if (!dataUrl) {
+        notify('Copy a screenshot or QR image first, then press Cmd+Shift+V.');
+        return;
+      }
+      try {
+        const decoded = await decodeImageSource(dataUrl);
+        handleScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
+        setActiveTab('scan');
+        notify('Scanned image from your Mac clipboard!');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'No QR or barcode found in clipboard image.');
+      }
+    });
+  }, [handleScanCaptured, notify]);
+
+  const handleToggleFavorite = (id: string) => {
+    setHistory((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, favorite: !item.favorite } : item)),
+    );
+    setActiveRecord((prev) => (prev && prev.id === id ? { ...prev, favorite: !prev.favorite } : prev));
+  };
+
+  const handleDeleteRecord = (id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+    setActiveRecord((prev) => (prev && prev.id === id ? null : prev));
+  };
+
+  const navItems: Array<{
+    id: AppTab;
+    label: string;
+    icon: typeof ScanLine;
+    badge?: number;
+  }> = [
+    { id: 'scan', label: strings.tabs.scan, icon: ScanLine },
+    { id: 'catalog', label: strings.tabs.catalog, icon: Search },
+    { id: 'create', label: strings.tabs.create, icon: QrCode },
+    {
+      id: 'history',
+      label: strings.tabs.history,
+      icon: History,
+      badge: history.length > 0 ? history.length : undefined,
+    },
+    { id: 'platforms', label: strings.tabs.platforms, icon: Laptop },
+  ];
+
+  return (
+    <div className={`app-shell ${isMacElectron ? 'is-mac-electron' : ''}`}>
+      <header className="top-header">
+        <div className="brand-lockup">
+          <div className="brand-icon" aria-hidden="true">
+            <img src="./favicon.svg" alt="" width={28} height={28} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h1 className="brand-title">MumScan</h1>
+            <p className="brand-subtitle">{strings.brandSubtitle}</p>
+          </div>
+        </div>
+
+        <div className="header-controls">
+          <span className="runtime-pill">{getRuntimeLabel(runtimeTarget)}</span>
+          <button
+            type="button"
+            className="text-size-btn"
+            onClick={() => setShowOnboarding(true)}
+          >
+            <Globe2 size={16} />
+            {strings.guideLangBtn}
+          </button>
+          <label htmlFor="font-preset-select" className="sr-only">
+            Choose Font Style
+          </label>
+          <select
+            id="font-preset-select"
+            className="font-select"
+            value={fontPreset}
+            onChange={(e) => setFontPreset(e.target.value as FontPreset)}
+          >
+            {FONT_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className={`text-size-btn ${textSize === 'large' ? 'is-active' : ''}`}
+            aria-pressed={textSize === 'large'}
+            onClick={() =>
+              setTextSize((prev) => (prev === 'standard' ? 'large' : 'standard'))
+            }
+          >
+            <Type size={16} />
+            {textSize === 'large' ? 'Text: Large' : 'A / A+ Text'}
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace-frame">
+        <nav className="desktop-rail" aria-label="Main Navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item ${activeTab === item.id ? 'is-active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <span className="nav-item-label">
+                  <Icon size={20} />
+                  <span>{item.label}</span>
+                </span>
+                {item.badge !== undefined && <span className="nav-badge">{item.badge}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        <main className="page-content">
+          {activeTab === 'scan' && (
+            <ScannerView
+              appLanguage={appLanguage}
+              activeRecord={activeRecord}
+              onScanCaptured={handleScanCaptured}
+              onToggleFavorite={handleToggleFavorite}
+              onClearCurrent={() => setActiveRecord(null)}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'catalog' && (
+            <CatalogView
+              appLanguage={appLanguage}
+              onSelectBarcode={(barcode, format, source) => {
+                handleScanCaptured(barcode, format, source);
+                setActiveTab('scan');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'create' && (
+            <GeneratorView
+              onSendToScanner={(payload) => {
+                handleScanCaptured(payload, 'QR_CODE', 'sample');
+                setActiveTab('scan');
+                notify('Loaded your generated QR code into the scanner preview!');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'history' && (
+            <HistoryView
+              records={history}
+              onInspect={(rec) => {
+                setActiveRecord(rec);
+                setActiveTab('scan');
+              }}
+              onToggleFavorite={handleToggleFavorite}
+              onDeleteRecord={handleDeleteRecord}
+              onClearAll={() => {
+                setHistory([]);
+                setActiveRecord(null);
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
+        </main>
+      </div>
+
+      <nav className="mobile-tabbar" aria-label="Mobile Navigation">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item ${activeTab === item.id ? 'is-active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              <Icon size={20} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <OnboardingModal
+        open={showOnboarding}
+        appLanguage={appLanguage}
+        onSelectLanguage={(lang) => setAppLanguage(lang)}
+        onClose={() => {
+          markOnboardingDone();
+          setShowOnboarding(false);
+        }}
+      />
+
+      {toast && (
+        <div className="toast-banner" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

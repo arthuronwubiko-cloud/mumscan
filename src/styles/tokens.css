@@ -1,0 +1,112 @@
+/*
+ * Whiskey Cream Light Theme Design Tokens
+ * Warm, calm, high-contrast light theme built for effortless readability.
+ */
+:root {
+  --font-display: Georgia, Cambria, 'Times New Roman', serif;
+  --font-sans: 'Segoe UI', Calibri, -apple-system, BlinkMacSystemFont, 'Plus Jakarta Sans', sans-serif;
+  --font-mono: Consolas, 'IBM Plex Mono', 'Courier New', ui-monospace, monospace;
+
+  --font-scale: 1;
+
+  --bg-canvas: #FAF2E6;
+  --bg-panel: #FFFDF9;
+  --bg-subtle: #F1E3CF;
+  --bg-lens: #1F1A17;
+
+  --border-hairline: #E6D5BE;
+  --border-strong: #CEB89B;
+
+  --text-primary: #261C15;
+  --text-muted: #5F4E41;
+  --text-on-accent: #FFFDF9;
+
+  --accent-primary: #7A4B2A;
+  --accent-primary-hover: #5E381E;
+  --accent-primary-soft: #F3E4D2;
+
+  --accent-warm: #B86432;
+  --accent-warm-soft: #F9E7DB;
+
+  --status-safe: #1B6E3A;
+  --status-safe-bg: #E8F6EC;
+  --status-safe-border: #BFE6CB;
+
+  --status-caution: #9A4D09;
+  --status-caution-bg: #FEF3E0;
+  --status-caution-border: #F6D8A5;
+
+  --status-danger: #B91C1C;
+  --status-danger-bg: #FDEBEB;
+  --status-danger-border: #F5C2C2;
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 2px 12px rgba(35, 32, 29, 0.05), 0 1px 3px rgba(35, 32, 29, 0.04);
+  --shadow-floating: 0 10px 28px rgba(35, 32, 29, 0.12);
+
+  --tap-target: 48px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+html[data-text-size='large'] {
+  --font-scale: 1.15;
+}
+
+/* Standard Microsoft Typography Presets */
+html[data-font-preset='segoe'] {
+  --font-display: 'Segoe UI', -apple-system, Arial, sans-serif;
+  --font-sans: 'Segoe UI', -apple-system, Arial, sans-serif;
+}
+
+html[data-font-preset='calibri'] {
+  --font-display: Calibri, 'Segoe UI', Arial, sans-serif;
+  --font-sans: Calibri, 'Segoe UI', Arial, sans-serif;
+}
+
+html[data-font-preset='cambria'] {
+  --font-display: Cambria, Georgia, 'Times New Roman', serif;
+  --font-sans: Calibri, 'Segoe UI', sans-serif;
+}
+
+html[data-font-preset='georgia'] {
+  --font-display: Georgia, Cambria, 'Times New Roman', serif;
+  --font-sans: Georgia, Cambria, serif;
+}
+
+html[data-font-preset='verdana'] {
+  --font-display: Verdana, 'Segoe UI', sans-serif;
+  --font-sans: Verdana, 'Segoe UI', sans-serif;
+}
+
+html[data-font-preset='trebuchet'] {
+  --font-display: 'Trebuchet MS', 'Segoe UI', sans-serif;
+  --font-sans: 'Trebuchet MS', 'Segoe UI', sans-serif;
+}
+
+html[data-font-preset='tahoma'] {
+  --font-display: Tahoma, 'Segoe UI', sans-serif;
+  --font-sans: Tahoma, 'Segoe UI', sans-serif;
+}
+
+html[data-font-preset='arial'] {
+  --font-display: Arial, Helvetica, sans-serif;
+  --font-sans: Arial, Helvetica, sans-serif;
+}
+
+html[data-font-preset='times'] {
+  --font-display: 'Times New Roman', Times, Georgia, serif;
+  --font-sans: 'Times New Roman', Times, Georgia, serif;
+}
+
+html[data-font-preset='consolas'] {
+  --font-display: Consolas, 'Courier New', monospace;
+  --font-sans: Consolas, 'Courier New', monospace;
+  --font-mono: Consolas, 'Courier New', monospace;
+}
