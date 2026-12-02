@@ -15,6 +15,13 @@ export const SENSITIVITY_SUGGESTIONS = [
   'fragrance',
 ];
 
+export const SENSITIVITY_PRESETS: Array<{ label: string; items: string[] }> = [
+  { label: 'Nut-Free', items: ['peanut', 'nut', 'hazelnut', 'almond', 'walnut', 'cashew'] },
+  { label: 'Dairy-Free', items: ['milk', 'lactose', 'whey', 'casein', 'butter', 'cheese'] },
+  { label: 'Gluten-Free', items: ['gluten', 'wheat', 'barley', 'rye'] },
+  { label: 'Fragrance-Free', items: ['fragrance', 'parfum', 'linalool', 'limonene'] },
+];
+
 export function normalizeSensitivity(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
 }

@@ -1,3 +1,4 @@
+import { formatLocalPrice, formatLocalPriceRange } from './currency';
 import { idbGetProduct, idbSetProduct } from './idbCache';
 
 export interface IngredientInsight {
@@ -38,6 +39,8 @@ export type ProductSourceName =
   | 'OpenFDA OTC Registry'
   | 'Open Library'
   | 'Wikidata'
+  | 'Wikipedia'
+  | 'Web Search'
   | 'My Saved Product'
   | 'Multi-Source Catalog';
 
@@ -67,6 +70,7 @@ export interface OpenFoodFactsProduct {
   highlights: string[];
   ingredientsRaw?: string;
   ingredientBreakdown: IngredientInsight[];
+  fragranceNotes?: string[];
   allergens: string[];
 }
 
@@ -183,6 +187,32 @@ interface ServerlessSearchApiPayload {
   }>;
   upcItems?: RawUpcItem[];
   fdaItems?: RawFdaDrug[];
+  wikiSummary?: { title: string; extract: string; thumbnailUrl?: string } | null;
+  wikidataItems?: Array<{ id: string; label: string; description: string; url: string }>;
+  webSummary?: { title: string; description: string; url: string; imageUrl?: string } | null;
+}
+
+export function inferNonFoodClassification(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\b(roll-?on|deodorant|antiperspirant|deo)\b/.test(lower)) {
+    return 'Deodorant & Roll-On';
+  }
+  if (/\b(parfum|perfume|eau de|cologne|fragrance|scent|mist|toilette)\b/.test(lower)) {
+    return 'Perfume & Fragrance';
+  }
+  if (/\b(cream|lotion|serum|soap|shampoo|conditioner|cleanser|moisturizer|cosmetic|balm|lipstick|mascara|sunscreen|spf|skincare|body wash)\b/.test(lower)) {
+    return 'Cosmetics & Skincare';
+  }
+  if (/\b(detergent|bleach|cleaner|disinfectant|laundry|dishwash|fabric softener|air freshener|spray|polish|stain remover|toilet|floor)\b/.test(lower)) {
+    return 'Household & Cleaning';
+  }
+  if (/\b(charger|cable|battery|headphone|speaker|lamp|bulb|kettle|blender|adapter|usb|hdmi|router|keyboard|mouse)\b/.test(lower)) {
+    return 'Electronics & Appliances';
+  }
+  if (/\b(tablet|capsule|syrup|ointment|pain|relief|vitamin|supplement|medicine|drug|antiseptic)\b/.test(lower)) {
+    return 'Medicine & Health';
+  }
+  return 'Online Product Match';
 }
 
 const PRODUCT_CACHE_KEY = 'mumscan_product_cache_v2';
@@ -222,14 +252,23 @@ const INGREDIENT_FUNCTION_RULES: Array<{ pattern: RegExp; role: string }> = [
   { pattern: /\b(titanium dioxide|iron oxide|mica)\b/i, role: 'Mineral pigment & opacifier' },
   { pattern: /\b(sodium fluoride|stannous fluoride)\b/i, role: 'Enamel-strengthening cavity protectant' },
   { pattern: /\b(sodium hypochlorite|bleach|hydrogen peroxide|ammonia|isopropanol|isopropyl alcohol)\b/i, role: 'Disinfectant & stain-removing cleaning agent' },
-  { pattern: /\b(cetyl alcohol|cetearyl alcohol|stearyl alcohol|behenyl alcohol)\b/i, role: 'Fatty skin-softening cream stabilizer' },
-  { pattern: /\b(shea butter|aloe|panthenol|niacinamide|hyaluronic|ceramide|dimethicone)\b/i, role: 'Skin conditioning, soothing & hydration' },
+  { pattern: /\b(sodium carbonate|washing soda|sodium percarbonate|borax|zeolite)\b/i, role: 'Household water softener & stain booster' },
+  { pattern: /\b(protease|amylase|lipase|cellulase|enzymes)\b/i, role: 'Cleaning enzyme (breaks down stains & grease)' },
+  { pattern: /\b(cetyl alcohol|cetearyl alcohol|stearyl alcohol|behenyl alcohol|stearic acid|palmitic acid)\b/i, role: 'Fatty skin-softening cream stabilizer & emollient' },
+  { pattern: /\b(shea butter|butyrospermum parkii|aloe|panthenol|niacinamide|hyaluronic|sodium hyaluronate|ceramide|dimethicone|squalane|urea|allantoin)\b/i, role: 'Skin conditioning, barrier repair & deep hydration' },
+  { pattern: /\b(retinol|retinyl|bakuchiol|peptide|collagen|adenosine|ubiquinone|coenzyme q10|alpha arbutin|kojic acid|azelaic acid)\b/i, role: 'Targeted skincare active (tone, texture & renewal)' },
+  { pattern: /\b(glycolic acid|mandelic acid|gluconolactone|salicylic acid|lactic acid)\b/i, role: 'Gentle exfoliant (unclogs pores & smooths skin)' },
+  { pattern: /\b(avobenzone|octinoxate|octocrylene|homosalate|ethylhexyl methoxycinnamate|zinc oxide|titanium dioxide)\b/i, role: 'UV filter / sun protection' },
+  { pattern: /\b(jojoba|argan|rosehip|sweet almond|caprylic\/capric triglyceride|isopropyl myristate)\b/i, role: 'Lightweight nourishing oil / emollient' },
+  { pattern: /\b(butylene glycol|propylene glycol|propanediol|betaine|sorbitol)\b/i, role: 'Humectant (draws moisture into skin)' },
+  { pattern: /\b(aluminum chlorohydrate|aluminum zirconium|aluminium chlorohydrate|triethyl citrate|zinc ricinoleate)\b/i, role: 'Sweat & odor control active (roll-on / deodorant)' },
+  { pattern: /\b(steareth-\d+|ppg-\d+|ceteareth-\d+|glyceryl stearate|peg-\d+|disodium edta|tetrasodium edta)\b/i, role: 'Cream / roll-on texture emulsifier & stabilizer' },
   { pattern: /\b(milk|skim milk|whole milk|cream|butter|whey|casein|lactose)\b/i, role: 'Dairy base, creaminess & protein' },
   { pattern: /\b(flour|wheat|oats|rice|barley|malt|malted barley|cornmeal|rye)\b/i, role: 'Grain base, structure & carbohydrates' },
   { pattern: /\b(hops|hop extract)\b/i, role: 'Natural bitterness, floral aroma & freshness' },
   { pattern: /\b(yeast)\b/i, role: 'Fermentation agent (rising or alcohol brewing)' },
   { pattern: /\b(alcohol denat|alcohol|ethanol|spirit|whiskey|whisky|vodka|rum|gin|wine|brandy|tequila)\b/i, role: 'Alcohol solvent / fermented or distilled spirit' },
-  { pattern: /\b(parfum|fragrance|limonene|linalool|citronellol|geraniol|coumarin|eugenol|essential oil)\b/i, role: 'Fragrance & aromatic scent note' },
+  { pattern: /\b(parfum|fragrance|limonene|linalool|citronellol|geraniol|coumarin|eugenol|hexyl cinnamal|hydroxycitronellal|alpha-isomethyl ionone|benzyl salicylate|benzyl benzoate|citral|farnesol|essential oil)\b/i, role: 'Fragrance & aromatic scent note' },
   { pattern: /\b(sodium laureth sulfate|sodium lauryl sulfate|cocamidopropyl betaine|sodium cocoate|sodium palmate|sodium lauroyl isethionate|glycerin|glycerol)\b/i, role: 'Cleansing surfactant or skin moisturizer' },
   { pattern: /\b(cocoa|chocolate|cacao)\b/i, role: 'Rich cocoa flavor & natural antioxidants' },
   { pattern: /\b(hazelnut|almond|peanut|walnut|cashew|pecan|nut)\b/i, role: 'Nut flavor, healthy fats & plant protein' },
@@ -335,6 +374,115 @@ function writePersistentCache(code: string, product: OpenFoodFactsProduct): void
   }
 }
 
+export function cacheResolvedProduct(product: OpenFoodFactsProduct): void {
+  if (!product.found || !product.code) return;
+  writePersistentCache(product.code, product);
+}
+
+export interface CosmeticProfileCell {
+  label: string;
+  value: string;
+  level?: 'low' | 'medium' | 'high';
+  tag?: string;
+}
+
+/**
+ * Builds food-style summary grid cells for perfumes, creams, cosmetics, skincare, and roll-ons.
+ */
+export function buildCosmeticProfileCells(product: OpenFoodFactsProduct): CosmeticProfileCell[] {
+  const hay = `${product.classification} ${product.name ?? ''} ${product.description ?? ''} ${product.ingredientsRaw ?? ''}`.toLowerCase();
+  const isPersonalCare =
+    /perfume|fragrance|cosmetic|skincare|beauty|deodorant|roll-?on|cream|lotion|serum|soap|shampoo|household|cleaning|detergent|bleach|disinfectant/i.test(
+      hay,
+    );
+  if (!isPersonalCare) return [];
+
+  const cells: CosmeticProfileCell[] = [];
+  const isPerfume = /perfume|fragrance|eau de|cologne|toilette/i.test(hay);
+  const isRollOn = /roll-?on|deodorant|antiperspirant/i.test(hay);
+  const isHousehold = /household|cleaning|detergent|bleach|disinfectant|laundry/i.test(hay);
+
+  if (product.fragranceNotes && product.fragranceNotes.length > 0) {
+    cells.push({
+      label: isPerfume ? 'Fragrance Notes' : 'Scent Notes',
+      value: product.fragranceNotes.slice(0, 4).join(', '),
+      level: 'low',
+      tag: `${product.fragranceNotes.length} notes`,
+    });
+  } else if (isPerfume) {
+    cells.push({
+      label: 'Fragrance Type',
+      value: /eau de parfum/i.test(hay)
+        ? 'Eau de Parfum'
+        : /eau de toilette/i.test(hay)
+          ? 'Eau de Toilette'
+          : 'Fragrance',
+      level: 'low',
+      tag: 'Perfume',
+    });
+  }
+
+  const actives = product.ingredientBreakdown
+    .filter((i) => !/base liquid|preservative|stabilizer|emulsifier/i.test(i.role))
+    .slice(0, 3)
+    .map((i) => i.name);
+  if (actives.length > 0) {
+    cells.push({
+      label: isRollOn ? 'Deodorant Actives' : isHousehold ? 'Cleaning Actives' : 'Key Actives',
+      value: actives.join(', '),
+      level: 'low',
+      tag: 'Active',
+    });
+  }
+
+  if (isHousehold) {
+    const hasHarsh = /\b(bleach|sodium hypochlorite|ammonia|chlorine)\b/i.test(hay);
+    cells.push({
+      label: 'Bleach / Ammonia',
+      value: hasHarsh ? 'Contains Strong Agent' : 'None Listed',
+      level: hasHarsh ? 'high' : 'low',
+      tag: hasHarsh ? 'Ventilate' : 'Standard',
+    });
+  } else {
+    const hasAlcohol = product.isAlcoholic || /\b(alcohol denat|alcohol|ethanol)\b/i.test(hay);
+    cells.push({
+      label: 'Alcohol',
+      value: hasAlcohol ? 'Contains Alcohol' : 'Alcohol-Free / None Listed',
+      level: hasAlcohol ? 'medium' : 'low',
+      tag: hasAlcohol ? 'Caution' : 'Gentle',
+    });
+  }
+
+  if (isRollOn) {
+    const hasAluminum = /\b(aluminum|aluminium)\b/i.test(hay);
+    cells.push({
+      label: 'Aluminum',
+      value: hasAluminum ? 'Contains Aluminum Salts' : 'Aluminum-Free / None Listed',
+      level: hasAluminum ? 'medium' : 'low',
+      tag: hasAluminum ? 'Antiperspirant' : 'Natural',
+    });
+  } else {
+    const hasFragrance = /\b(parfum|fragrance|limonene|linalool|citronellol|geraniol)\b/i.test(hay);
+    cells.push({
+      label: 'Scent / Fragrance',
+      value: hasFragrance ? 'Scented Formula' : 'Unscented / None Listed',
+      level: hasFragrance ? 'medium' : 'low',
+      tag: hasFragrance ? 'Fragranced' : 'Mild',
+    });
+  }
+
+  if (product.ingredientBreakdown.length > 0) {
+    cells.push({
+      label: 'Ingredients Mapped',
+      value: `${product.ingredientBreakdown.length} items`,
+      level: 'low',
+      tag: 'Functions Ready',
+    });
+  }
+
+  return cells;
+}
+
 export function getCachedProduct(code: string): OpenFoodFactsProduct | null {
   const mem = MEMORY_CACHE.get(code);
   if (mem) return { ...mem, fromCache: true };
@@ -351,6 +499,48 @@ export function formatTag(tag: string): string {
     .replace(/^[a-z]{2}:/i, '')
     .replace(/[-_]+/g, ' ')
     .trim();
+}
+
+const FRAGRANCE_NOTE_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bbergamot\b/i, label: 'Bergamot' },
+  { pattern: /\b(lemon|citral)\b/i, label: 'Lemon / Citrus' },
+  { pattern: /\b(orange blossom|neroli)\b/i, label: 'Orange Blossom / Neroli' },
+  { pattern: /\b(mandarin|tangerine|grapefruit|yuzu)\b/i, label: 'Citrus' },
+  { pattern: /\blimonene\b/i, label: 'Citrus (Limonene)' },
+  { pattern: /\blinalool\b/i, label: 'Floral / Lavender (Linalool)' },
+  { pattern: /\b(rose|citronellol)\b/i, label: 'Rose' },
+  { pattern: /\bjasmine\b/i, label: 'Jasmine' },
+  { pattern: /\blavender\b/i, label: 'Lavender' },
+  { pattern: /\b(iris|orris|violet|alpha-isomethyl ionone)\b/i, label: 'Iris / Violet' },
+  { pattern: /\b(ylang|tuberose|peony|magnolia|freesia|gardenia)\b/i, label: 'White Floral' },
+  { pattern: /\b(geranium|geraniol)\b/i, label: 'Geranium' },
+  { pattern: /\bsandalwood\b/i, label: 'Sandalwood' },
+  { pattern: /\b(cedar|cedarwood)\b/i, label: 'Cedarwood' },
+  { pattern: /\bvetiver\b/i, label: 'Vetiver' },
+  { pattern: /\bpatchouli\b/i, label: 'Patchouli' },
+  { pattern: /\b(oud|agarwood)\b/i, label: 'Oud' },
+  { pattern: /\boakmoss\b/i, label: 'Oakmoss' },
+  { pattern: /\b(vanilla|vanillin)\b/i, label: 'Vanilla' },
+  { pattern: /\b(amber|ambergris|labdanum)\b/i, label: 'Amber' },
+  { pattern: /\bmusk\b/i, label: 'Musk' },
+  { pattern: /\b(tonka|coumarin)\b/i, label: 'Tonka Bean' },
+  { pattern: /\b(frankincense|myrrh|incense|benzoin)\b/i, label: 'Incense / Resin' },
+  { pattern: /\b(leather|suede|tobacco)\b/i, label: 'Leather / Tobacco' },
+  { pattern: /\b(cardamom|saffron|pink pepper|pepper|ginger|nutmeg)\b/i, label: 'Warm Spice' },
+  { pattern: /\b(cinnamon|cinnamal|clove|eugenol)\b/i, label: 'Cinnamon / Clove' },
+  { pattern: /\b(peach|pear|apple|plum|fig|blackcurrant|raspberry|cherry|coconut)\b/i, label: 'Fruity' },
+];
+
+/** Extracts recognizable fragrance / aromatic notes from perfume descriptions and ingredient lists. */
+export function extractFragranceNotes(text?: string): string[] {
+  if (!text || !text.trim()) return [];
+  const notes: string[] = [];
+  for (const entry of FRAGRANCE_NOTE_PATTERNS) {
+    if (entry.pattern.test(text) && !notes.includes(entry.label)) {
+      notes.push(entry.label);
+    }
+  }
+  return notes.slice(0, 14);
 }
 
 export function inferIngredientFunction(rawName: string): string {
@@ -459,10 +649,13 @@ function extractStoreOffers(offers?: RawUpcOffer[]): StoreOffer[] {
 
     let priceStr: string | undefined;
     if (typeof offer.price === 'number' && offer.price > 0) {
-      const symbol = offer.currency && offer.currency !== 'USD' ? `${offer.currency} ` : '$';
-      priceStr = `${symbol}${offer.price.toFixed(2)}`;
+      priceStr = formatLocalPrice(offer.price, offer.currency || 'USD');
     } else if (typeof offer.price === 'string' && offer.price.trim()) {
-      priceStr = offer.price.trim();
+      const numeric = Number(offer.price.replace(/[^0-9.]/g, ''));
+      priceStr =
+        Number.isFinite(numeric) && numeric > 0
+          ? formatLocalPrice(numeric, offer.currency || 'USD')
+          : offer.price.trim();
     }
 
     const dedupe = `${merchant.toLowerCase()}-${priceStr ?? ''}`;
@@ -586,6 +779,11 @@ function parseRawProductFields(
     .filter(Boolean)
     .slice(0, 8);
 
+  const ingredientsRaw = p.ingredients_text?.trim() || undefined;
+  const fragranceNotes = extractFragranceNotes(
+    [p.product_name, p.brands, ingredientsRaw, categories.join(' ')].filter(Boolean).join(' '),
+  );
+
   return {
     code: barcode,
     found: true,
@@ -606,21 +804,15 @@ function parseRawProductFields(
     storeOffers: [],
     retailStores,
     highlights,
-    ingredientsRaw: p.ingredients_text?.trim() || undefined,
-    ingredientBreakdown: parseIngredientsWithFunctions(p.ingredients_text),
+    ingredientsRaw,
+    ingredientBreakdown: parseIngredientsWithFunctions(ingredientsRaw),
+    fragranceNotes: fragranceNotes.length > 0 ? fragranceNotes : undefined,
     allergens,
   };
 }
 
 function formatPriceRange(low?: number, high?: number): string | undefined {
-  const validLow = typeof low === 'number' && low > 0 ? low : undefined;
-  const validHigh = typeof high === 'number' && high > 0 ? high : undefined;
-  if (validLow && validHigh && validHigh > validLow) {
-    return `$${validLow.toFixed(2)} – $${validHigh.toFixed(2)}`;
-  }
-  if (validLow) return `~$${validLow.toFixed(2)}`;
-  if (validHigh) return `~$${validHigh.toFixed(2)}`;
-  return undefined;
+  return formatLocalPriceRange(low, high, 'USD');
 }
 
 /**
@@ -753,6 +945,10 @@ export function mergeExternalProductSources(
 
   const usageSummary = fdaDrug?.indications?.trim() || undefined;
   const safetyWarnings = fdaDrug?.warnings?.trim() || undefined;
+  const fragranceNotes =
+    base?.fragranceNotes && base.fragranceNotes.length > 0
+      ? base.fragranceNotes
+      : extractFragranceNotes([mergedName, description, ingredientsRaw].filter(Boolean).join(' '));
 
   return {
     code: barcode,
@@ -785,6 +981,7 @@ export function mergeExternalProductSources(
     highlights: Array.from(new Set(highlights)).slice(0, 6),
     ingredientsRaw,
     ingredientBreakdown,
+    fragranceNotes: fragranceNotes.length > 0 ? fragranceNotes : undefined,
     allergens: base?.allergens ?? [],
   };
 }
@@ -831,9 +1028,18 @@ const WORLD_ENDPOINTS: Array<{
 export async function lookupProductByBarcode(
   barcode: string,
   signal?: AbortSignal,
+  options?: { forceRefresh?: boolean },
 ): Promise<OpenFoodFactsProduct> {
   const cleanCode = barcode.trim();
   const gs1Origin = decodeGs1CountryPrefix(cleanCode);
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  if (!forceRefresh) {
+    const cachedSync = getCachedProduct(cleanCode);
+    if (cachedSync) {
+      return cachedSync;
+    }
+  }
 
   if (!/^\d{8,14}$/.test(cleanCode)) {
     return {
@@ -850,22 +1056,24 @@ export async function lookupProductByBarcode(
     };
   }
 
-  const cachedSync = getCachedProduct(cleanCode);
-  if (cachedSync) {
-    return cachedSync;
-  }
+  if (!forceRefresh) {
+    const cachedSync = getCachedProduct(cleanCode);
+    if (cachedSync) {
+      return cachedSync;
+    }
 
-  const cachedIdb = await idbGetProduct<OpenFoodFactsProduct>(cleanCode);
-  if (cachedIdb && cachedIdb.found) {
-    const hydrated: OpenFoodFactsProduct = {
-      ...cachedIdb,
-      fromCache: true,
-      storeOffers: cachedIdb.storeOffers ?? [],
-      retailStores: cachedIdb.retailStores ?? [],
-      gs1Origin: cachedIdb.gs1Origin ?? gs1Origin,
-    };
-    MEMORY_CACHE.set(cleanCode, hydrated);
-    return hydrated;
+    const cachedIdb = await idbGetProduct<OpenFoodFactsProduct>(cleanCode);
+    if (cachedIdb && cachedIdb.found) {
+      const hydrated: OpenFoodFactsProduct = {
+        ...cachedIdb,
+        fromCache: true,
+        storeOffers: cachedIdb.storeOffers ?? [],
+        retailStores: cachedIdb.retailStores ?? [],
+        gs1Origin: cachedIdb.gs1Origin ?? gs1Origin,
+      };
+      MEMORY_CACHE.set(cleanCode, hydrated);
+      return hydrated;
+    }
   }
 
   if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
@@ -994,6 +1202,63 @@ export async function searchGlobalCatalog(
           pushUnique(mergeExternalProductSources(code, null, null, null, drug));
         }
 
+        if (payload.webSummary?.description) {
+          const notes = extractFragranceNotes(`${clean} ${payload.webSummary.description}`);
+          pushUnique({
+            code: `web-${clean.slice(0, 24)}`,
+            found: true,
+            sourceName: 'Web Search',
+            classification: inferNonFoodClassification(`${clean} ${payload.webSummary.description}`),
+            isAlcoholic: false,
+            name: payload.webSummary.title || clean,
+            description: payload.webSummary.description,
+            imageUrl: payload.webSummary.imageUrl,
+            storeOffers: [],
+            retailStores: [],
+            highlights: ['Found via online web search'],
+            ingredientBreakdown: [],
+            fragranceNotes: notes.length > 0 ? notes : undefined,
+            allergens: [],
+          });
+        }
+
+        if (payload.wikiSummary?.extract) {
+          const notes = extractFragranceNotes(`${clean} ${payload.wikiSummary.extract}`);
+          pushUnique({
+            code: `wiki-${clean.slice(0, 24)}`,
+            found: true,
+            sourceName: 'Wikipedia',
+            classification: inferNonFoodClassification(`${clean} ${payload.wikiSummary.extract}`),
+            isAlcoholic: false,
+            name: payload.wikiSummary.title || clean,
+            description: payload.wikiSummary.extract,
+            imageUrl: payload.wikiSummary.thumbnailUrl,
+            storeOffers: [],
+            retailStores: [],
+            highlights: ['Found via Wikipedia'],
+            ingredientBreakdown: [],
+            fragranceNotes: notes.length > 0 ? notes : undefined,
+            allergens: [],
+          });
+        }
+
+        for (const wd of payload.wikidataItems ?? []) {
+          pushUnique({
+            code: wd.id || `wd-${Math.random().toString(36).slice(2, 8)}`,
+            found: true,
+            sourceName: 'Wikidata',
+            classification: inferNonFoodClassification(`${wd.label} ${wd.description}`),
+            isAlcoholic: false,
+            name: wd.label,
+            description: wd.description,
+            storeOffers: [],
+            retailStores: [],
+            highlights: ['Found via Wikidata'],
+            ingredientBreakdown: [],
+            allergens: [],
+          });
+        }
+
         if (merged.length > 0) {
           return merged.slice(0, 24);
         }
@@ -1058,8 +1323,40 @@ export async function searchGlobalCatalog(
         .catch(() => [] as OpenFoodFactsProduct[])
     : Promise.resolve([] as OpenFoodFactsProduct[]);
 
-  const [batches, fdaDirect] = await Promise.all([Promise.all(openFactsRequests), fdaDirectPromise]);
-  for (const list of [...batches, fdaDirect]) {
+  const wikidataDirectPromise = fetch(
+    `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(clean)}&language=en&limit=4&format=json&origin=*`,
+    { signal, headers: { Accept: 'application/json' } },
+  )
+    .then(async (res) => {
+      if (!res.ok) return [] as OpenFoodFactsProduct[];
+      const data = (await res.json()) as {
+        search?: Array<{ id?: string; label?: string; description?: string }>;
+      };
+      return (data.search ?? [])
+        .filter((item) => Boolean(item.label && item.description))
+        .map((item) => ({
+          code: item.id || `wd-${Math.random().toString(36).slice(2, 8)}`,
+          found: true,
+          sourceName: 'Wikidata' as const,
+          classification: inferNonFoodClassification(`${item.label} ${item.description}`),
+          isAlcoholic: false,
+          name: item.label,
+          description: item.description,
+          storeOffers: [],
+          retailStores: [],
+          highlights: ['Found via Wikidata'],
+          ingredientBreakdown: [],
+          allergens: [],
+        }));
+    })
+    .catch(() => [] as OpenFoodFactsProduct[]);
+
+  const [batches, fdaDirect, wikidataDirect] = await Promise.all([
+    Promise.all(openFactsRequests),
+    fdaDirectPromise,
+    wikidataDirectPromise,
+  ]);
+  for (const list of [...batches, fdaDirect, wikidataDirect]) {
     for (const item of list) {
       pushUnique(item);
     }

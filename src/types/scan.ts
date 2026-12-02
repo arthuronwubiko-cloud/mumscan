@@ -100,7 +100,7 @@ export interface ParsedPayload {
   product?: ProductData;
 }
 
-export type ScanSource = 'camera' | 'image' | 'clipboard' | 'sample';
+export type ScanSource = 'camera' | 'image' | 'clipboard' | 'manual' | 'sample';
 
 export interface ScanRecord {
   id: string;

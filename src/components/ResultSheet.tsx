@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Phone,
   QrCode,
+  RefreshCw,
   Save,
   Share2,
   ShieldAlert,
@@ -27,12 +28,18 @@ import {
   VolumeX,
   Wifi,
 } from 'lucide-react';
-import { icsForDownload, safeFileName, vcardForDownload } from '../core/exports';
+import {
+  buildProductReminderIcs,
+  icsForDownload,
+  safeFileName,
+  vcardForDownload,
+} from '../core/exports';
 import { extractIngredientsSnippet } from '../core/inAppLens';
 import { previewShortLink, type ShortLinkPreview } from '../core/linkPreview';
 import { LEVEL_LABEL, nutrientLevel, type NutrientLevel } from '../core/nutrition';
 import { findSensitivityMatches, loadSensitivities } from '../core/preferences';
 import {
+  buildCosmeticProfileCells,
   lookupProductByBarcode,
   saveCustomProduct,
   type OpenFoodFactsProduct,
@@ -53,6 +60,8 @@ interface ResultSheetProps {
   appLanguage: AppLanguage;
   record: ScanRecord | null;
   onToggleFavorite: (id: string) => void;
+  onUpdateNote?: (id: string, note: string) => void;
+  onMakeQr?: (rawValue: string) => void;
   onClearCurrent: () => void;
   onOpenLens?: () => void;
   onNotify: (message: string) => void;
@@ -68,6 +77,8 @@ export function ResultSheet({
   appLanguage,
   record,
   onToggleFavorite,
+  onUpdateNote,
+  onMakeQr,
   onClearCurrent,
   onOpenLens,
   onNotify,
@@ -127,6 +138,22 @@ export function ResultSheet({
 
     return () => controller.abort();
   }, [productCode, recordId]);
+
+  const handleRefreshProduct = () => {
+    if (!productCode) return;
+    setProductLookup({ status: 'loading' });
+    lookupProductByBarcode(productCode, undefined, { forceRefresh: true })
+      .then((data) => {
+        setProductLookup({ status: 'loaded', data });
+        onNotify('Refreshed product details from live databases.');
+      })
+      .catch((err) => {
+        setProductLookup({
+          status: 'error',
+          error: err instanceof Error ? err.message : 'Could not reach product database.',
+        });
+      });
+  };
 
   useEffect(() => () => stopSpeaking(), []);
 
@@ -258,6 +285,11 @@ export function ResultSheet({
       });
     }
   }
+
+  const cosmeticCells =
+    productData?.found && nutritionCells.length === 0
+      ? buildCosmeticProfileCells(productData)
+      : [];
 
   const buildSpokenSummary = (): string => {
     if (productData?.found) {
@@ -470,6 +502,17 @@ export function ResultSheet({
                           ? 'Saved Offline'
                           : productData.sourceName}
                       </span>
+                      {productData.fromCache && productData.sourceName !== 'My Saved Product' && (
+                        <button
+                          type="button"
+                          className="pill"
+                          style={{ cursor: 'pointer', border: '1px solid var(--border-subtle)' }}
+                          onClick={handleRefreshProduct}
+                        >
+                          <RefreshCw size={13} />
+                          Refresh Details
+                        </button>
+                      )}
                       {productData.gs1Origin && (
                         <span className="pill">Origin: {productData.gs1Origin}</span>
                       )}
@@ -567,6 +610,31 @@ export function ResultSheet({
                   </div>
                 )}
 
+                {cosmeticCells.length > 0 && (
+                  <div className="subcard-panel">
+                    <div className="subcard-head">
+                      <strong>Formula &amp; Fragrance Breakdown</strong>
+                      <span className="pill pill-accent">{productData.classification}</span>
+                    </div>
+                    <div className="nutrition-grid">
+                      {cosmeticCells.map((cell) => (
+                        <div
+                          key={cell.label}
+                          className={`nutrition-cell ${cell.level ? `level-${cell.level}` : ''}`}
+                        >
+                          <span className="nutrition-label">{cell.label}</span>
+                          <strong className="nutrition-val">{cell.value}</strong>
+                          {cell.tag && (
+                            <span className={`level-tag level-tag-${cell.level ?? 'low'}`}>
+                              {cell.tag}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {(productData.storeOffers.length > 0 ||
                   productData.priceRange ||
                   productData.retailStores.length > 0) && (
@@ -611,10 +679,25 @@ export function ResultSheet({
                   </div>
                 )}
 
+                {productData.fragranceNotes && productData.fragranceNotes.length > 0 && (
+                  <div style={{ marginBottom: 10 }}>
+                    <strong style={{ display: 'block', marginBottom: 6 }}>
+                      Fragrance Notes ({productData.fragranceNotes.length}):
+                    </strong>
+                    <div className="chip-row">
+                      {productData.fragranceNotes.map((note) => (
+                        <span key={note} className="pill pill-accent">
+                          {note}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {productData.ingredientBreakdown.length > 0 && (
                   <div>
                     <strong style={{ display: 'block', marginBottom: 6 }}>
-                      {labels.ingredientsHeading} ({productData.ingredientBreakdown.length}):
+                      {labels.ingredientsHeading} &amp; Essential Functions ({productData.ingredientBreakdown.length}):
                     </strong>
                     <div className="detail-grid" style={{ margin: 0 }}>
                       {productData.ingredientBreakdown.map((item) => (
@@ -665,6 +748,26 @@ export function ResultSheet({
                   <button type="button" className="btn btn-secondary" onClick={openSaveForm}>
                     <Save size={18} />
                     Save It Myself
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() =>
+                      void handleOpen(
+                        `https://www.amazon.com/s?k=${encodeURIComponent(parsed.product!.code)}`,
+                      )
+                    }
+                  >
+                    <Store size={18} />
+                    Search Amazon
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => void handleOpen(parsed.product!.lookupUrls.googleShopping)}
+                  >
+                    <ExternalLink size={18} />
+                    Google Shopping
                   </button>
                 </div>
               ) : (
@@ -730,6 +833,14 @@ export function ResultSheet({
 
       {parsed.wifi && (
         <div className="detail-grid">
+          {(!parsed.wifi.encryption ||
+            parsed.wifi.encryption.toLowerCase() === 'nopass' ||
+            parsed.wifi.encryption.toLowerCase() === 'none') && (
+            <div className="safety-banner is-caution" role="alert" style={{ marginBottom: 8 }}>
+              <strong>Open Wi-Fi Warning:</strong> This network has no password. Avoid banking or
+              sensitive logins while connected.
+            </div>
+          )}
           <div className="detail-row">
             <span className="detail-label">
               <Wifi size={15} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
@@ -830,6 +941,21 @@ export function ResultSheet({
       <div className="mono-box" aria-label="Full scanned content">
         {record.rawValue}
       </div>
+
+      {onUpdateNote && (
+        <div className="field-group" style={{ marginTop: 10 }}>
+          <label htmlFor="scan-note-input" className="field-label">
+            Personal Note or Store Price (saved to history)
+          </label>
+          <input
+            id="scan-note-input"
+            className="input"
+            placeholder="e.g., €2.49 at Aldi — mum likes this one"
+            value={record.note ?? ''}
+            onChange={(e) => onUpdateNote(record.id, e.target.value)}
+          />
+        </div>
+      )}
 
       {translatedText && (
         <div className="product-card" style={{ marginTop: 8 }}>
@@ -988,6 +1114,36 @@ export function ResultSheet({
           >
             <Phone size={18} />
             Call Contact
+          </button>
+        )}
+
+        {parsed.product && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => {
+              const title = productData?.name ?? parsed.title;
+              downloadFile(
+                safeFileName(`${title}-reminder`, 'ics'),
+                buildProductReminderIcs(title, 7, record.note),
+                'text/calendar;charset=utf-8',
+              );
+              onNotify('Saved 7-day expiry / return reminder (.ics).');
+            }}
+          >
+            <Calendar size={18} />
+            7-Day Reminder
+          </button>
+        )}
+
+        {onMakeQr && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => onMakeQr(record.rawValue)}
+          >
+            <QrCode size={18} />
+            Make QR
           </button>
         )}
 

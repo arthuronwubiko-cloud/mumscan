@@ -18,10 +18,10 @@ const OPEN_FACTS_SEARCH_FIELDS = [
 ].join(',');
 
 const SEARCH_ENDPOINTS = [
-  { origin: 'https://world.openfoodfacts.org', sourceName: 'Open Food Facts', pageSize: 6 },
-  { origin: 'https://world.openbeautyfacts.org', sourceName: 'Open Beauty Facts', pageSize: 6 },
-  { origin: 'https://world.openproductsfacts.org', sourceName: 'Open Products Facts', pageSize: 5 },
-  { origin: 'https://world.openpetfoodfacts.org', sourceName: 'Open Pet Food Facts', pageSize: 3 },
+  { origin: 'https://world.openfoodfacts.org', sourceName: 'Open Food Facts', pageSize: 8 },
+  { origin: 'https://world.openbeautyfacts.org', sourceName: 'Open Beauty Facts', pageSize: 8 },
+  { origin: 'https://world.openproductsfacts.org', sourceName: 'Open Products Facts', pageSize: 10 },
+  { origin: 'https://world.openpetfoodfacts.org', sourceName: 'Open Pet Food Facts', pageSize: 4 },
 ] as const;
 
 async function fetchJson(url: string, timeoutMs = 6500): Promise<unknown | null> {
@@ -91,7 +91,7 @@ export async function GET(request: Request): Promise<Response> {
       const payload = (await fetchJson(
         `https://api.upcitemdb.com/prod/trial/search?s=${encodeURIComponent(q)}`,
       )) as { items?: Array<Record<string, unknown>> } | null;
-      return (payload?.items ?? []).slice(0, 8);
+      return (payload?.items ?? []).slice(0, 12);
     })();
 
     const fdaQuery = buildFdaSearchQuery(q);
@@ -139,12 +139,49 @@ export async function GET(request: Request): Promise<Response> {
       };
     })();
 
-    const [openFactsSettled, upcItems, fdaItems, wikiSummary] = await Promise.all([
-      openFactsPromise,
-      upcSearchPromise.catch(() => []),
-      fdaSearchPromise.catch(() => []),
-      wikiSearchPromise.catch(() => null),
-    ]);
+    const wikidataPromise = (async () => {
+      const data = (await fetchJson(
+        `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=en&limit=4&format=json`,
+      )) as {
+        search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }>;
+      } | null;
+      return (data?.search ?? [])
+        .filter((item) => Boolean(item.label && item.description))
+        .map((item) => ({
+          id: item.id || '',
+          label: item.label || '',
+          description: item.description || '',
+          url: item.concepturi || (item.id ? `https://www.wikidata.org/wiki/${item.id}` : ''),
+        }));
+    })();
+
+    const ddgPromise = (async () => {
+      const data = (await fetchJson(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`,
+      )) as {
+        Heading?: string;
+        AbstractText?: string;
+        AbstractURL?: string;
+        Image?: string;
+      } | null;
+      if (!data?.AbstractText) return null;
+      return {
+        title: data.Heading || q,
+        description: data.AbstractText,
+        url: data.AbstractURL || '',
+        imageUrl: data.Image ? (data.Image.startsWith('http') ? data.Image : `https://duckduckgo.com${data.Image}`) : undefined,
+      };
+    })();
+
+    const [openFactsSettled, upcItems, fdaItems, wikiSummary, wikidataItems, webSummary] =
+      await Promise.all([
+        openFactsPromise,
+        upcSearchPromise.catch(() => []),
+        fdaSearchPromise.catch(() => []),
+        wikiSearchPromise.catch(() => null),
+        wikidataPromise.catch(() => []),
+        ddgPromise.catch(() => null),
+      ]);
 
     const openFactsItems = openFactsSettled.flatMap((res) =>
       res.status === 'fulfilled' ? res.value : [],
@@ -157,6 +194,8 @@ export async function GET(request: Request): Promise<Response> {
         upcItems,
         fdaItems,
         wikiSummary,
+        wikidataItems,
+        webSummary,
       },
       {
         status: 200,

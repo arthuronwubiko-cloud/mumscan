@@ -4,6 +4,7 @@ import {
   loadSensitivities,
   normalizeSensitivity,
   saveSensitivities,
+  SENSITIVITY_PRESETS,
   SENSITIVITY_SUGGESTIONS,
 } from '../core/preferences';
 import { isSoundEnabled, playScanChime, setSoundEnabled } from '../core/sound';
@@ -68,6 +69,26 @@ export function PreferencesCard({ appLanguage, onNotify }: PreferencesCardProps)
           Add
         </button>
       </form>
+
+      <div className="chip-row" style={{ marginTop: 12 }}>
+        <span style={{ color: 'var(--text-muted)', fontSize: '0.88rem', width: '100%' }}>
+          Preset bundles:
+        </span>
+        {SENSITIVITY_PRESETS.map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            className="pill"
+            style={{ cursor: 'pointer', minHeight: 36 }}
+            onClick={() => {
+              update([...items, ...preset.items]);
+              onNotify(`Added ${preset.label} triggers.`);
+            }}
+          >
+            + {preset.label}
+          </button>
+        ))}
+      </div>
 
       {items.length > 0 ? (
         <div className="chip-row" style={{ marginTop: 12 }}>

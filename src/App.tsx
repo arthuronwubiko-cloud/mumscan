@@ -1,20 +1,26 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { Globe2, History, Laptop, QrCode, ScanLine, Search, Type } from 'lucide-react';
+import { Globe2, History, Laptop, QrCode, ScanLine, Search, Type, Volume2, VolumeX } from 'lucide-react';
 import { CORE_LANGUAGES, getStrings } from './core/i18n';
 import { parseScanPayload } from './core/parser';
 import { decodeImageSource } from './core/scannerEngine';
 import {
   isOnboardingDone,
+  isQuietMode,
   loadAppLanguage,
   loadFontPreset,
+  loadHistoryRetention,
   loadScanHistory,
   loadScanHistoryAsync,
   loadTextSizePreference,
   markOnboardingDone,
+  pruneHistoryByRetention,
   saveAppLanguage,
   saveFontPreset,
+  saveHistoryRetention,
   saveScanHistory,
   saveTextSizePreference,
+  setQuietMode,
+  type HistoryRetentionDays,
 } from './core/storage';
 import { detectRuntimeTarget, triggerHaptic } from './platform/bridge';
 import { playScanChime } from './core/sound';
@@ -26,11 +32,13 @@ import type {
   AppLanguage,
   AppTab,
   FontPreset,
+  GeneratorKind,
   ScanFormat,
   ScanRecord,
   ScanSource,
   TextSizePreference,
 } from './types/scan';
+import type { GeneratorPrefill } from './components/GeneratorView';
 
 const CatalogView = lazy(() =>
   import('./components/CatalogView').then((m) => ({ default: m.CatalogView })),
@@ -73,6 +81,9 @@ export function App() {
   const [textSize, setTextSize] = useState<TextSizePreference>(() => loadTextSizePreference());
   const [fontPreset, setFontPreset] = useState<FontPreset>(() => loadFontPreset());
   const [appLanguage, setAppLanguage] = useState<AppLanguage>(() => loadAppLanguage());
+  const [quietMode, setQuietModeState] = useState<boolean>(() => isQuietMode());
+  const [retention, setRetention] = useState<HistoryRetentionDays>(() => loadHistoryRetention());
+  const [generatorPrefill, setGeneratorPrefill] = useState<GeneratorPrefill | null>(null);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !isOnboardingDone());
   const [toast, setToast] = useState<string | null>(null);
 
@@ -210,6 +221,58 @@ export function App() {
     setActiveRecord((prev) => (prev && prev.id === id ? { ...prev, note } : prev));
   };
 
+  const handleToggleQuietMode = () => {
+    setQuietModeState((prev) => {
+      const next = !prev;
+      setQuietMode(next);
+      notify(next ? 'Quiet mode on — sound & haptics muted.' : 'Sound & haptics enabled.');
+      return next;
+    });
+  };
+
+  const handleChangeRetention = (days: HistoryRetentionDays) => {
+    setRetention(days);
+    saveHistoryRetention(days);
+    setHistory((prev) => pruneHistoryByRetention(prev, days));
+    notify(
+      days === 'forever'
+        ? 'History retention set to keep forever.'
+        : `Auto-pruned non-favorite scans older than ${days} days.`,
+    );
+  };
+
+  const handleMakeQr = useCallback((rawValue: string) => {
+    let kind: GeneratorKind = 'text';
+    if (/^https?:\/\//i.test(rawValue)) kind = 'url';
+    else if (/^tel:/i.test(rawValue)) kind = 'phone';
+    else if (/^mailto:/i.test(rawValue)) kind = 'email';
+    setGeneratorPrefill({ kind, value: rawValue, nonce: Date.now() });
+    setActiveTab('create');
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const tabMap: Record<string, AppTab> = {
+        '1': 'scan',
+        '2': 'catalog',
+        '3': 'create',
+        '4': 'history',
+      };
+      const next = tabMap[e.key];
+      if (next) {
+        setActiveTab(next);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const navItems: Array<{
     id: AppTab;
     label: string;
@@ -270,6 +333,16 @@ export function App() {
           </select>
           <button
             type="button"
+            className={`text-size-btn ${quietMode ? 'is-active' : ''}`}
+            aria-pressed={quietMode}
+            title={quietMode ? 'Quiet mode on (muted)' : 'Mute scan sound & haptics'}
+            onClick={handleToggleQuietMode}
+          >
+            {quietMode ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            <span className="desktop-only-label">{quietMode ? 'Muted' : 'Quiet'}</span>
+          </button>
+          <button
+            type="button"
             className={`text-size-btn ${textSize === 'large' ? 'is-active' : ''}`}
             aria-pressed={textSize === 'large'}
             onClick={() =>
@@ -314,8 +387,12 @@ export function App() {
               <ScannerView
                 appLanguage={appLanguage}
                 activeRecord={activeRecord}
+                recentRecords={history}
+                onSelectRecord={(rec) => setActiveRecord(rec)}
                 onScanCaptured={handleScanCaptured}
                 onToggleFavorite={handleToggleFavorite}
+                onUpdateNote={handleUpdateNote}
+                onMakeQr={handleMakeQr}
                 onClearCurrent={() => setActiveRecord(null)}
                 onOpenLens={() => setActiveTab('catalog')}
                 onNotify={notify}
@@ -338,6 +415,7 @@ export function App() {
                 {activeTab === 'create' && (
                   <GeneratorView
                     appLanguage={appLanguage}
+                    prefill={generatorPrefill}
                     onSendToScanner={(payload) => {
                       handleScanCaptured(payload, 'QR_CODE', 'sample');
                       setActiveTab('scan');
@@ -351,6 +429,17 @@ export function App() {
                   <HistoryView
                     appLanguage={appLanguage}
                     records={history}
+                    retention={retention}
+                    onChangeRetention={handleChangeRetention}
+                    onImportRecords={(merged, added) => {
+                      setHistory(merged);
+                      notify(
+                        added > 0
+                          ? `Imported ${added} new scan${added === 1 ? '' : 's'} from backup.`
+                          : 'All scans in that backup were already saved.',
+                      );
+                    }}
+                    onMakeQr={handleMakeQr}
                     onInspect={(rec) => {
                       setActiveRecord(rec);
                       setActiveTab('scan');

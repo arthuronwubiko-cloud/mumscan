@@ -24,6 +24,7 @@ export interface InAppLensResult {
   barcode?: { rawValue: string; format: ScanFormat };
   predictions: VisualPrediction[];
   ocrText: string;
+  suggestedQuery?: string;
   detectedLanguage: string;
   directIngredients: IngredientInsight[];
   catalogMatches: OpenFoodFactsProduct[];
@@ -300,9 +301,16 @@ export async function analyzePhotoInApp(
     if (firstTry.length > 0) return firstTry;
 
     const words = ocrQuery.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      const leadTry = await searchGlobalCatalog(words.slice(0, 2).join(' ')).catch(() => []);
+      if (leadTry.length > 0) return leadTry;
+    }
     if (words.length >= 3) {
-      const narrowerQuery = words.slice(-2).join(' ');
-      return searchGlobalCatalog(narrowerQuery).catch(() => []);
+      const tailTry = await searchGlobalCatalog(words.slice(-2).join(' ')).catch(() => []);
+      if (tailTry.length > 0) return tailTry;
+    }
+    if (words.length >= 1 && words[0]!.length >= 4) {
+      return searchGlobalCatalog(words[0]!).catch(() => []);
     }
     return [];
   };
@@ -317,6 +325,7 @@ export async function analyzePhotoInApp(
     barcode,
     predictions,
     ocrText,
+    suggestedQuery: searchQuery || undefined,
     detectedLanguage: detectTextLanguage(ocrText),
     directIngredients,
     catalogMatches,

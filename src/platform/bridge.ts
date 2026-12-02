@@ -1,3 +1,5 @@
+import { isQuietMode } from '../core/storage';
+
 export type RuntimeTarget =
   | 'macos-desktop'
   | 'desktop'
@@ -88,6 +90,7 @@ export async function shareContent(options: {
 }
 
 export function triggerHaptic(durationMs = 35): void {
+  if (isQuietMode()) return;
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
       navigator.vibrate(durationMs);

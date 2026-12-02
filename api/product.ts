@@ -253,6 +253,48 @@ async function lookupOpenLibraryIsbn(isbnCode: string): Promise<NormalizedBookIt
   };
 }
 
+async function lookupBarcodeOnWeb(code: string): Promise<NormalizedWikidataItem | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(`"${code}"`)}`, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; MumScan/1.0; +https://mumscan.vercel.app)',
+        Accept: 'text/html',
+      },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const titleMatch = html.match(/<a[^>]+class="result__a"[^>]*>([\s\S]*?)<\/a>/i);
+    const snippetMatch = html.match(/<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/i);
+    const stripTags = (s: string) =>
+      s
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const rawTitle = titleMatch ? stripTags(titleMatch[1] ?? '') : '';
+    const snippet = snippetMatch ? stripTags(snippetMatch[1] ?? '') : '';
+    if (!rawTitle) return null;
+
+    // Clean common store/site suffixes like " - FreshShop" or " | Amazon"
+    const cleanTitle = rawTitle.split(/\s+[-–|]\s+/)[0]?.trim() || rawTitle;
+    if (!cleanTitle || cleanTitle === code) return null;
+    return {
+      label: cleanTitle,
+      description: snippet || `Found online for barcode ${code}`,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function normalizeUpcItem(raw: Record<string, unknown>): Record<string, unknown> {
   const offers = Array.isArray(raw.offers)
     ? (raw.offers as Array<Record<string, unknown>>)
@@ -357,11 +399,53 @@ export async function GET(request: Request): Promise<Response> {
       }
     }
 
-    const openFactsMatch = mergeOpenFactsHits(openFactsHits);
+    let openFactsMatch = mergeOpenFactsHits(openFactsHits);
 
     let wikidataItem: NormalizedWikidataItem | null = null;
     if (!openFactsMatch && !upcSettled && !fdaDrug && !bookItem) {
       wikidataItem = await lookupWikidataGtin(uniqueVariants).catch(() => null);
+      if (!wikidataItem) {
+        wikidataItem = await lookupBarcodeOnWeb(rawCode).catch(() => null);
+      }
+    }
+
+    // If we found a product name (e.g. from UPCitemdb or Wikidata) but have no ingredients yet,
+    // search Open Beauty / Open Food / Open Products by name to pull its formula & benefits.
+    const discoveredName =
+      (typeof upcSettled?.title === 'string' ? upcSettled.title.trim() : '') ||
+      wikidataItem?.label?.trim() ||
+      '';
+    const hasIngredients =
+      typeof openFactsMatch?.product?.ingredients_text === 'string' &&
+      openFactsMatch.product.ingredients_text.trim().length > 0;
+
+    if (!hasIngredients && discoveredName) {
+      const cleanName = discoveredName.split(/[-–|,]/)[0]?.trim() || discoveredName;
+      const nameMatches = await Promise.allSettled(
+        OPEN_FACTS_ENDPOINTS.slice(0, 3).map(async (ep) => {
+          const res = (await fetchJsonWithTimeout(
+            `${ep.origin}/cgi/search.pl?search_terms=${encodeURIComponent(cleanName)}&search_simple=1&action=process&json=1&page_size=2&fields=${OPEN_FACTS_FIELDS}`,
+            4500,
+          )) as { products?: Array<Record<string, unknown>> } | null;
+          const hit = (res?.products ?? []).find(
+            (p) => typeof p.ingredients_text === 'string' && p.ingredients_text.trim().length > 0,
+          );
+          return hit ? { sourceName: ep.sourceName, product: hit } : null;
+        }),
+      );
+      const enrichedHits = nameMatches
+        .filter(
+          (r): r is PromiseFulfilledResult<{ sourceName: OpenFactsSourceName; product: Record<string, unknown> } | null> =>
+            r.status === 'fulfilled',
+        )
+        .map((r) => r.value)
+        .filter((v): v is { sourceName: OpenFactsSourceName; product: Record<string, unknown> } => Boolean(v));
+      if (enrichedHits.length > 0) {
+        openFactsMatch = mergeOpenFactsHits([
+          ...(openFactsMatch ? [openFactsMatch] : []),
+          ...enrichedHits,
+        ]);
+      }
     }
 
     return Response.json(

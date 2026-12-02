@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatLocalPrice, formatLocalPriceRange } from '../currency';
 import {
   decodeGs1CountryPrefix,
   formatTag,
@@ -173,10 +174,10 @@ describe('Open Product Facts classification & ingredient functions', () => {
     expect(merged.isAlcoholic).toBe(true);
     expect(merged.name).toBe("Jack Daniel's Old No. 7 Tennessee Whiskey, 750 mL");
     expect(merged.description).toContain('Charcoal mellowed');
-    expect(merged.priceRange).toBe('$21.99 – $34.99');
+    expect(merged.priceRange).toBe(formatLocalPriceRange(21.99, 34.99, 'USD'));
     expect(merged.storeOffers).toHaveLength(2);
     expect(merged.storeOffers[0]?.merchant).toBe('Total Wine');
-    expect(merged.storeOffers[0]?.price).toBe('$24.99');
+    expect(merged.storeOffers[0]?.price).toBe(formatLocalPrice(24.99, 'USD'));
     expect(merged.imageUrl).toBe('https://example.com/jd.jpg');
 
     const coke = mergeExternalProductSources(

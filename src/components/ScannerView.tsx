@@ -2,12 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
+  CheckSquare,
   ClipboardPaste,
+  Copy,
   Flashlight,
   ImagePlus,
+  Keyboard,
   Layers,
   ShieldCheck,
 } from 'lucide-react';
+import { validateBarcodeInput } from '../core/barcode';
+import { buildBatchShoppingList, safeFileName } from '../core/exports';
+import { copyText, downloadFile } from '../platform/bridge';
 import { getStrings } from '../core/i18n';
 import { getLabels } from '../core/uiLabels';
 import {
@@ -24,8 +30,12 @@ import { ResultSheet } from './ResultSheet';
 interface ScannerViewProps {
   appLanguage: AppLanguage;
   activeRecord: ScanRecord | null;
+  recentRecords?: ScanRecord[];
+  onSelectRecord?: (record: ScanRecord) => void;
   onScanCaptured: (rawValue: string, format: ScanFormat, source: ScanSource, batchId?: string) => void;
   onToggleFavorite: (id: string) => void;
+  onUpdateNote?: (id: string, note: string) => void;
+  onMakeQr?: (rawValue: string) => void;
   onClearCurrent: () => void;
   onOpenLens?: () => void;
   onNotify: (message: string) => void;
@@ -34,8 +44,12 @@ interface ScannerViewProps {
 export function ScannerView({
   appLanguage,
   activeRecord,
+  recentRecords = [],
+  onSelectRecord,
   onScanCaptured,
   onToggleFavorite,
+  onUpdateNote,
+  onMakeQr,
   onClearCurrent,
   onOpenLens,
   onNotify,
@@ -66,6 +80,8 @@ export function ScannerView({
   const [isDragOver, setIsDragOver] = useState(false);
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
   const [zoomValue, setZoomValue] = useState(1);
+  const [manualCode, setManualCode] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
     cameraAttemptRef.current += 1;
@@ -214,6 +230,44 @@ export function ScannerView({
     }
   };
 
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = validateBarcodeInput(manualCode);
+    if (!res.valid) {
+      setManualError(res.reason ?? 'Invalid barcode.');
+      return;
+    }
+    setManualError(null);
+    onScanCaptured(res.clean, res.format, 'manual', batchMode ? batchId : undefined);
+    if (batchMode) setBatchCount((c) => c + 1);
+    setManualCode('');
+    scrollToResult();
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (isScanning) stopCamera();
+        else void startCamera();
+      } else if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        void handlePasteButton();
+      } else if ((e.key === 'f' || e.key === 'F') && torchSupported) {
+        e.preventDefault();
+        void handleToggleTorch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   return (
     <div className="two-col-grid">
       <section className="panel-card">
@@ -346,6 +400,44 @@ export function ScannerView({
           )}
         </div>
 
+        {batchMode && batchCount > 0 && (
+          <div className="toggle-row" style={{ marginTop: 12 }}>
+            <span>
+              <strong>Batch session:</strong> {batchCount} item{batchCount === 1 ? '' : 's'} scanned
+            </span>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ minHeight: 38, padding: '6px 12px' }}
+                onClick={async () => {
+                  const batchItems = recentRecords.filter((r) => !batchId || r.batchId === batchId);
+                  const md = buildBatchShoppingList(batchItems.length > 0 ? batchItems : recentRecords.slice(0, batchCount));
+                  const ok = await copyText(md);
+                  onNotify(ok ? 'Batch checklist copied!' : 'Could not copy batch checklist.');
+                }}
+              >
+                <Copy size={16} />
+                Copy Batch
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ minHeight: 38, padding: '6px 12px' }}
+                onClick={() => {
+                  const batchItems = recentRecords.filter((r) => !batchId || r.batchId === batchId);
+                  const md = buildBatchShoppingList(batchItems.length > 0 ? batchItems : recentRecords.slice(0, batchCount));
+                  downloadFile(safeFileName('mumscan-batch', 'md'), md, 'text/markdown;charset=utf-8');
+                  onNotify('Exported batch shopping list.');
+                }}
+              >
+                <CheckSquare size={16} />
+                Export Batch
+              </button>
+            </div>
+          </div>
+        )}
+
         {cameras.length > 1 && (
           <div className="field-group" style={{ marginTop: 14, marginBottom: 0 }}>
             <label htmlFor="camera-select" className="field-label">
@@ -405,10 +497,63 @@ export function ScannerView({
           }}
         >
           <span>
-            <strong>Tip:</strong> Drop a screenshot here or press <code>Cmd+V</code> to scan a
-            copied image.
+            <strong>Tip:</strong> Drop a screenshot, press <code>Cmd+V</code>, or use shortcuts{' '}
+            <code>Space</code> (camera), <code>V</code> (paste), <code>F</code> (light).
           </span>
         </div>
+
+        <form onSubmit={handleManualSubmit} style={{ marginTop: 14 }}>
+          <label htmlFor="manual-barcode-input" className="field-label">
+            Damaged label? Type barcode number
+          </label>
+          <div className="btn-row" style={{ alignItems: 'stretch', gap: 8 }}>
+            <input
+              id="manual-barcode-input"
+              className="input"
+              style={{ flex: '1 1 200px' }}
+              inputMode="numeric"
+              placeholder="e.g., 3017620422003 (EAN-13 / UPC)"
+              value={manualCode}
+              onChange={(e) => {
+                setManualCode(e.target.value);
+                if (manualError) setManualError(null);
+              }}
+            />
+            <button type="submit" className="btn btn-outline" style={{ minHeight: 44 }}>
+              <Keyboard size={17} />
+              Check &amp; Lookup
+            </button>
+          </div>
+          {manualError && (
+            <p style={{ margin: '6px 0 0', fontSize: '0.84rem', color: 'var(--danger)' }} role="alert">
+              {manualError}
+            </p>
+          )}
+        </form>
+
+        {recentRecords.length > 0 && onSelectRecord && (
+          <div className="sample-strip" style={{ marginTop: 14 }}>
+            <p className="field-label" style={{ margin: '0 0 8px' }}>
+              Recent scans:
+            </p>
+            <div className="chip-row">
+              {recentRecords.slice(0, 4).map((rec) => (
+                <button
+                  key={rec.id}
+                  type="button"
+                  className={`pill ${activeRecord?.id === rec.id ? 'pill-accent' : ''}`}
+                  style={{ cursor: 'pointer', minHeight: 36 }}
+                  onClick={() => {
+                    onSelectRecord(rec);
+                    scrollToResult();
+                  }}
+                >
+                  {rec.parsed.title.slice(0, 28)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="sample-strip">
           <p className="field-label" style={{ margin: '0 0 8px' }}>
@@ -479,6 +624,8 @@ export function ScannerView({
           appLanguage={appLanguage}
           record={activeRecord}
           onToggleFavorite={onToggleFavorite}
+          onUpdateNote={onUpdateNote}
+          onMakeQr={onMakeQr}
           onClearCurrent={onClearCurrent}
           onOpenLens={onOpenLens}
           onNotify={onNotify}

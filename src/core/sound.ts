@@ -1,3 +1,5 @@
+import { isQuietMode } from './storage';
+
 const SOUND_KEY = 'mumscan_sound_v1';
 
 let audioCtx: AudioContext | null = null;
@@ -20,7 +22,7 @@ export function setSoundEnabled(enabled: boolean): void {
 
 /** Gentle two-note chime that works on iPhone Safari (no vibration API there). */
 export function playScanChime(): void {
-  if (typeof window === 'undefined' || !isSoundEnabled()) return;
+  if (typeof window === 'undefined' || isQuietMode() || !isSoundEnabled()) return;
   try {
     const Ctor =
       window.AudioContext ??

@@ -491,13 +491,40 @@ export async function decodeImageSource(
     }
 
     const inverted = createInvertedCanvas(img);
-    const retryResult = reader.decodeFromCanvas(inverted);
-    const retryFormat = mapZxingFormat(zx.lib, retryResult.getBarcodeFormat());
-    const retryText = retryResult.getText();
-    if (!isValidDecodedCandidate(retryText, retryFormat)) {
-      throw new Error('Detected barcode failed checksum verification.');
+    try {
+      const retryResult = reader.decodeFromCanvas(inverted);
+      const retryFormat = mapZxingFormat(zx.lib, retryResult.getBarcodeFormat());
+      const retryText = retryResult.getText();
+      if (isValidDecodedCandidate(retryText, retryFormat)) {
+        return { rawValue: retryText, format: retryFormat };
+      }
+    } catch {
+      // Try rotated / downscaled passes below for vertical bottle & high-res phone photos
     }
-    return { rawValue: retryText, format: retryFormat };
+
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w > 0 && h > 0) {
+      const scale = Math.min(1, 1400 / Math.max(w, h));
+      const sw = Math.max(1, Math.round(w * scale));
+      const sh = Math.max(1, Math.round(h * scale));
+      const rotated = document.createElement('canvas');
+      rotated.width = sh;
+      rotated.height = sw;
+      const rCtx = rotated.getContext('2d');
+      if (rCtx) {
+        rCtx.translate(sh / 2, sw / 2);
+        rCtx.rotate(Math.PI / 2);
+        rCtx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+        const rotResult = reader.decodeFromCanvas(rotated);
+        const rotFormat = mapZxingFormat(zx.lib, rotResult.getBarcodeFormat());
+        const rotText = rotResult.getText();
+        if (isValidDecodedCandidate(rotText, rotFormat)) {
+          return { rawValue: rotText, format: rotFormat };
+        }
+      }
+    }
+    throw new Error('No readable barcode found.');
   } catch {
     throw new Error(
       'No QR code or barcode was found in that image. Try cropping closer or brighter lighting.',

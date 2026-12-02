@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { analyzePhotoInApp, type InAppLensResult } from '../core/inAppLens';
 import {
+  buildCosmeticProfileCells,
+  cacheResolvedProduct,
   searchGlobalCatalog,
   type OpenFoodFactsProduct,
 } from '../core/productLookup';
@@ -29,10 +31,11 @@ interface CatalogViewProps {
 }
 
 const SAMPLE_SEARCHES = [
-  'Mentholated Dusting Powder',
-  'Dove Soap',
-  'Chanel Perfume',
-  'Olive Oil',
+  'Nivea Creme',
+  'Nivea Roll-On',
+  'CeraVe Moisturizing Cream',
+  'Chanel No 5',
+  'Laundry Detergent',
   'Nutella',
 ];
 
@@ -72,7 +75,18 @@ export function CatalogView({
       if (outcome.ocrText) {
         setTranslateInput(outcome.ocrText);
       }
-      onNotify('Finished inspecting your photo.');
+      if (outcome.suggestedQuery) {
+        setQuery(outcome.suggestedQuery);
+      }
+      if (outcome.catalogMatches.length > 0) {
+        setResults(outcome.catalogMatches);
+        setHasSearched(true);
+      }
+      onNotify(
+        outcome.catalogMatches.length > 0
+          ? `Found ${outcome.catalogMatches.length} online match${outcome.catalogMatches.length === 1 ? '' : 'es'} for this item.`
+          : 'Finished inspecting your photo and checked online.',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not analyze that photo.');
     } finally {
@@ -348,6 +362,36 @@ export function CatalogView({
               </div>
             )}
 
+            {lensResult.suggestedQuery && lensResult.catalogMatches.length === 0 && (
+              <div className="product-card" style={{ margin: 0 }}>
+                <strong style={{ display: 'block', marginBottom: 6 }}>
+                  Online Search for &ldquo;{lensResult.suggestedQuery}&rdquo;
+                </strong>
+                <p style={{ margin: '0 0 10px', fontSize: '0.92rem', color: 'var(--text-muted)' }}>
+                  No exact barcode entry was found in open product registries. Search the live web
+                  for this item:
+                </p>
+                <div className="btn-row">
+                  <a
+                    className="btn btn-primary"
+                    href={`https://www.google.com/search?q=${encodeURIComponent(lensResult.suggestedQuery)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Search Google
+                  </a>
+                  <a
+                    className="btn btn-secondary"
+                    href={`https://www.amazon.com/s?k=${encodeURIComponent(lensResult.suggestedQuery)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Search Amazon
+                  </a>
+                </div>
+              </div>
+            )}
+
             {lensResult.catalogMatches.length > 0 && (
               <div>
                 <strong style={{ display: 'block', marginBottom: 8 }}>
@@ -374,13 +418,55 @@ export function CatalogView({
                               {item.brand}
                             </div>
                           )}
+                          {item.fragranceNotes && item.fragranceNotes.length > 0 && (
+                            <div className="chip-row" style={{ marginTop: 6 }}>
+                              {item.fragranceNotes.map((note) => (
+                                <span key={note} className="pill pill-accent">
+                                  {note}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {(() => {
+                            const profileCells = buildCosmeticProfileCells(item);
+                            if (profileCells.length === 0) return null;
+                            return (
+                              <div className="nutrition-grid" style={{ marginTop: 10 }}>
+                                {profileCells.slice(0, 4).map((cell) => (
+                                  <div
+                                    key={cell.label}
+                                    className={`nutrition-cell ${cell.level ? `level-${cell.level}` : ''}`}
+                                  >
+                                    <span className="nutrition-label">{cell.label}</span>
+                                    <strong className="nutrition-val">{cell.value}</strong>
+                                    {cell.tag && (
+                                      <span className={`level-tag level-tag-${cell.level ?? 'low'}`}>
+                                        {cell.tag}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                          {item.ingredientBreakdown.length > 0 && (
+                            <p style={{ margin: '6px 0 0', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                              {item.ingredientBreakdown
+                                .slice(0, 4)
+                                .map((ing) => `${ing.name} (${ing.role})`)
+                                .join(' · ')}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <button
                         type="button"
                         className="btn btn-primary"
                         style={{ minHeight: 42 }}
-                        onClick={() => onSelectBarcode(item.code, 'EAN_13', 'sample')}
+                        onClick={() => {
+                          cacheResolvedProduct(item);
+                          onSelectBarcode(item.code, 'EAN_13', 'sample');
+                        }}
                       >
                         Open Product Details
                       </button>
@@ -486,29 +572,82 @@ export function CatalogView({
                               {item.description.length > 180 ? '...' : ''}
                             </p>
                           )}
+                          {item.fragranceNotes && item.fragranceNotes.length > 0 && (
+                            <div style={{ marginTop: 8 }}>
+                              <strong style={{ fontSize: '0.88rem', display: 'block', marginBottom: 4 }}>
+                                Fragrance Notes:
+                              </strong>
+                              <div className="chip-row">
+                                {item.fragranceNotes.map((note) => (
+                                  <span key={note} className="pill pill-accent">
+                                    {note}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {(() => {
+                            const profileCells = buildCosmeticProfileCells(item);
+                            if (profileCells.length === 0) return null;
+                            return (
+                              <div className="nutrition-grid" style={{ marginTop: 10 }}>
+                                {profileCells.slice(0, 4).map((cell) => (
+                                  <div
+                                    key={cell.label}
+                                    className={`nutrition-cell ${cell.level ? `level-${cell.level}` : ''}`}
+                                  >
+                                    <span className="nutrition-label">{cell.label}</span>
+                                    <strong className="nutrition-val">{cell.value}</strong>
+                                    {cell.tag && (
+                                      <span className={`level-tag level-tag-${cell.level ?? 'low'}`}>
+                                        {cell.tag}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {item.ingredientBreakdown.length > 0 && (
-                            <p style={{ margin: '8px 0 0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                              <strong>{item.ingredientBreakdown.length} ingredients mapped:</strong>{' '}
-                              {item.ingredientBreakdown
-                                .slice(0, 3)
-                                .map((i) => `${i.name} (${i.role})`)
-                                .join(' · ')}
-                            </p>
+                            <div style={{ marginTop: 8 }}>
+                              <strong style={{ fontSize: '0.88rem', display: 'block', marginBottom: 4 }}>
+                                Ingredients &amp; Essential Functions ({item.ingredientBreakdown.length}):
+                              </strong>
+                              <div className="detail-grid" style={{ margin: 0 }}>
+                                {item.ingredientBreakdown.slice(0, 6).map((ing) => (
+                                  <div
+                                    key={`${ing.name}-${ing.percentage ?? ''}`}
+                                    className="detail-row"
+                                    style={{
+                                      background: 'var(--bg-panel)',
+                                      border: '1px solid var(--border-hairline)',
+                                      padding: '6px 10px',
+                                    }}
+                                  >
+                                    <strong>{ing.name}</strong>
+                                    <span style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+                                      {ing.role}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
                           )}
                         </div>
                       </div>
 
                       <div className="btn-row">
-                        {hasNumericBarcode && (
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            style={{ minHeight: 42 }}
-                            onClick={() => onSelectBarcode(item.code, 'EAN_13', 'sample')}
-                          >
-                            View Full Facts &amp; Prices
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ minHeight: 42 }}
+                          onClick={() => {
+                            cacheResolvedProduct(item);
+                            onSelectBarcode(item.code, 'EAN_13', 'sample');
+                          }}
+                        >
+                          View Full Facts &amp; Breakdown
+                        </button>
                         {item.ingredientsRaw && (
                           <button
                             type="button"

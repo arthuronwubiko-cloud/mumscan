@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, Download, QrCode, ScanLine } from 'lucide-react';
+import { Copy, Download, Printer, QrCode, ScanLine } from 'lucide-react';
 import {
   buildGeneratorPayload,
+  buildWifiCardHtml,
   renderQrPngDataUrl,
   renderQrSvg,
   type GeneratorFields,
@@ -10,8 +11,15 @@ import { copyText, downloadFile } from '../platform/bridge';
 import { getLabels } from '../core/uiLabels';
 import type { AppLanguage, EccLevel, GeneratorKind } from '../types/scan';
 
+export interface GeneratorPrefill {
+  kind: GeneratorKind;
+  value: string;
+  nonce: number;
+}
+
 interface GeneratorViewProps {
   appLanguage: AppLanguage;
+  prefill?: GeneratorPrefill | null;
   onSendToScanner: (payload: string) => void;
   onNotify: (message: string) => void;
 }
@@ -49,13 +57,26 @@ const KIND_TABS: Array<{ id: GeneratorKind; label: string }> = [
   { id: 'phone', label: 'Phone' },
 ];
 
-export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: GeneratorViewProps) {
+export function GeneratorView({ appLanguage, prefill, onSendToScanner, onNotify }: GeneratorViewProps) {
   const labels = getLabels(appLanguage);
   const [kind, setKind] = useState<GeneratorKind>('url');
   const [fields, setFields] = useState<GeneratorFields>(INITIAL_FIELDS);
   const [ecc, setEcc] = useState<EccLevel>('M');
   const [presetIndex, setPresetIndex] = useState(0);
+  const [monogram, setMonogram] = useState('');
   const [svgMarkup, setSvgMarkup] = useState<string>('');
+
+  useEffect(() => {
+    if (!prefill) return;
+    setKind(prefill.kind);
+    setFields((prev) => ({
+      ...prev,
+      url: prefill.kind === 'url' ? prefill.value : prev.url,
+      text: prefill.kind === 'text' ? prefill.value : prev.text,
+      phone: prefill.kind === 'phone' ? prefill.value.replace(/^tel:/i, '') : prev.phone,
+      emailTo: prefill.kind === 'email' ? prefill.value.replace(/^mailto:/i, '').split('?')[0] : prev.emailTo,
+    }));
+  }, [prefill]);
 
   const payload = useMemo(() => buildGeneratorPayload(kind, fields), [kind, fields]);
   const preset = COLOR_PRESETS[presetIndex] ?? COLOR_PRESETS[0];
@@ -71,6 +92,7 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
       ecc,
       darkColor: preset.dark,
       lightColor: preset.light,
+      monogram,
     })
       .then((svg) => {
         if (!cancelled) setSvgMarkup(svg);
@@ -82,7 +104,7 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
     return () => {
       cancelled = true;
     };
-  }, [payload, ecc, preset.dark, preset.light]);
+  }, [payload, ecc, preset.dark, preset.light, monogram]);
 
   const updateField = <K extends keyof GeneratorFields>(key: K, value: GeneratorFields[K]) => {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -94,15 +116,49 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
       ecc,
       darkColor: preset.dark,
       lightColor: preset.light,
+      monogram,
     });
     downloadFile(`mumcode-${kind}.png`, pngUrl);
     onNotify('Saved PNG QR image to your Downloads.');
+  };
+
+  const handleDownloadWifiCard = () => {
+    if (kind !== 'wifi' || !svgMarkup || !fields.wifiSsid.trim()) return;
+    const html = buildWifiCardHtml(
+      fields.wifiSsid.trim(),
+      fields.wifiPassword,
+      fields.wifiEncryption,
+      svgMarkup,
+    );
+    downloadFile('guest-wifi-card.html', html, 'text/html;charset=utf-8');
+    onNotify('Saved printable Guest Wi-Fi Card.');
   };
 
   const handleDownloadSvg = () => {
     if (!svgMarkup) return;
     downloadFile(`mumcode-${kind}.svg`, svgMarkup, 'image/svg+xml;charset=utf-8');
     onNotify('Saved SVG QR graphic to your Downloads.');
+  };
+
+  const handleCopyImage = async () => {
+    if (!payload) return;
+    try {
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+        onNotify('Image clipboard is not supported on this browser — use Save as PNG.');
+        return;
+      }
+      const pngUrl = await renderQrPngDataUrl(payload, {
+        ecc,
+        darkColor: preset.dark,
+        lightColor: preset.light,
+        monogram,
+      });
+      const blob = await (await fetch(pngUrl)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      onNotify('QR image copied! Paste it into any chat or email.');
+    } catch {
+      onNotify('Could not copy QR image — use Save as PNG instead.');
+    }
   };
 
   const handleCopyPayload = async () => {
@@ -193,6 +249,12 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
                 <option value="nopass">No Password (Open Network)</option>
               </select>
             </div>
+            {fields.wifiEncryption === 'nopass' && (
+              <div className="safety-banner is-caution" role="alert" style={{ marginTop: 8 }}>
+                <strong>Open Network Warning:</strong> Anyone nearby can join without a password.
+                Avoid sharing sensitive accounts on open Wi-Fi.
+              </div>
+            )}
           </>
         )}
 
@@ -328,14 +390,15 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
           </div>
         </div>
 
-        <div className="field-group" style={{ marginBottom: 0 }}>
+        <div className="field-group">
           <label htmlFor="qr-ecc" className="field-label">
             Print Quality
           </label>
           <select
             id="qr-ecc"
             className="select"
-            value={ecc}
+            value={monogram.trim() ? 'H' : ecc}
+            disabled={Boolean(monogram.trim())}
             onChange={(e) => setEcc(e.target.value as EccLevel)}
           >
             <option value="L">Compact</option>
@@ -343,6 +406,20 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
             <option value="Q">High (Best for stickers and printouts)</option>
             <option value="H">Extra Durable (Works even if smudged)</option>
           </select>
+        </div>
+
+        <div className="field-group" style={{ marginBottom: 0 }}>
+          <label htmlFor="qr-monogram" className="field-label">
+            Center Initials Badge (Optional, 1–2 letters)
+          </label>
+          <input
+            id="qr-monogram"
+            className="input"
+            maxLength={2}
+            placeholder="e.g., M or HQ (auto-enables High durability)"
+            value={monogram}
+            onChange={(e) => setMonogram(e.target.value.toUpperCase().slice(0, 2))}
+          />
         </div>
       </section>
 
@@ -398,6 +475,16 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
             type="button"
             className="btn btn-outline"
             disabled={!payload}
+            onClick={() => void handleCopyImage()}
+          >
+            <Copy size={18} />
+            Copy QR Image
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={!payload}
             onClick={() => void handleCopyPayload()}
           >
             <Copy size={18} />
@@ -413,6 +500,18 @@ export function GeneratorView({ appLanguage, onSendToScanner, onNotify }: Genera
             <ScanLine size={18} />
             Preview in Scanner
           </button>
+
+          {kind === 'wifi' && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!svgMarkup || !fields.wifiSsid.trim()}
+              onClick={handleDownloadWifiCard}
+            >
+              <Printer size={18} />
+              Guest Wi-Fi Card
+            </button>
+          )}
         </div>
       </section>
     </div>

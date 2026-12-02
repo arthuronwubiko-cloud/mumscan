@@ -1,4 +1,4 @@
-import type { CalendarData, ContactData } from '../types/scan';
+import type { CalendarData, ContactData, ScanRecord } from '../types/scan';
 
 function escapeVCard(value: string): string {
   return value.replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
@@ -46,4 +46,48 @@ export function icsForDownload(rawValue: string, event: CalendarData): string {
 export function safeFileName(base: string, ext: string): string {
   const clean = base.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 40);
   return `${clean || 'mumscan'}.${ext}`;
+}
+
+/** Formats a UTC/local ICS timestamp (YYYYMMDDTHHMMSS) for a future day at 09:00. */
+function formatReminderDate(daysFromNow: number): string {
+  const d = new Date(Date.now() + Math.max(1, daysFromNow) * 86_400_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T090000`;
+}
+
+export function buildProductReminderIcs(
+  productName: string,
+  daysFromNow = 7,
+  note?: string,
+): string {
+  const start = formatReminderDate(daysFromNow);
+  const title = `Check / Return: ${productName}`;
+  return buildIcs({
+    title,
+    start,
+    location: note ? note.slice(0, 120) : 'MumScan Reminder',
+  });
+}
+
+/** Groups scanned items by rawValue/title into a Markdown shopping-list checklist. */
+export function buildBatchShoppingList(records: ScanRecord[]): string {
+  if (records.length === 0) return '# Shopping List\n\nNo items yet.\n';
+  const counts = new Map<string, { title: string; note?: string; count: number }>();
+  for (const rec of records) {
+    const key = rec.rawValue;
+    const prev = counts.get(key);
+    if (prev) {
+      prev.count += 1;
+      if (!prev.note && rec.note) prev.note = rec.note;
+    } else {
+      counts.set(key, { title: rec.parsed.title || rec.rawValue, note: rec.note, count: 1 });
+    }
+  }
+  const lines = ['# MumScan Shopping List', ''];
+  for (const item of counts.values()) {
+    const qty = item.count > 1 ? ` (×${item.count})` : '';
+    const notePart = item.note ? ` — ${item.note}` : '';
+    lines.push(`- [ ] ${item.title}${qty}${notePart}`);
+  }
+  return `${lines.join('\n')}\n`;
 }
