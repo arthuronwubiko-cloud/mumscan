@@ -40,7 +40,14 @@ export function ScannerView({
   const strings = getStrings(appLanguage);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const resultAnchorRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<LiveScannerSession | null>(null);
+
+  const scrollToResult = useCallback(() => {
+    window.setTimeout(() => {
+      resultAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, []);
 
   const [isScanning, setIsScanning] = useState(false);
   const [cameras, setCameras] = useState<CameraDeviceOption[]>([]);
@@ -83,6 +90,7 @@ export function ScannerView({
               setBatchCount((c) => c + 1);
             } else {
               stopCamera();
+              scrollToResult();
             }
           },
           onError: (msg) => {
@@ -136,6 +144,7 @@ export function ScannerView({
     try {
       const decoded = await decodeImageSource(file);
       onScanCaptured(decoded.rawValue, decoded.format, 'image');
+      scrollToResult();
       onNotify('Found a code in your photo!');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not find a code in that photo.');
@@ -208,7 +217,7 @@ export function ScannerView({
         </div>
 
         <div className="viewfinder-box">
-          <video ref={videoRef} className="viewfinder-video" playsInline muted />
+          <video ref={videoRef} className="viewfinder-video" autoPlay playsInline muted />
 
           {!isScanning && (
             <div className="viewfinder-idle">
@@ -392,23 +401,37 @@ export function ScannerView({
               type="button"
               className="btn btn-outline"
               style={{ minHeight: 42, padding: '6px 12px' }}
-              onClick={() =>
-                onScanCaptured('3017620422003', 'EAN_13', 'sample')
-              }
+              onClick={() => {
+                onScanCaptured('3017620422003', 'EAN_13', 'sample');
+                scrollToResult();
+              }}
             >
               Grocery Barcode (EAN-13)
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ minHeight: 42, padding: '6px 12px' }}
+              onClick={() => {
+                onScanCaptured('082184090466', 'UPC_A', 'sample');
+                scrollToResult();
+              }}
+            >
+              Jack Daniel&apos;s Bottle (UPC)
             </button>
           </div>
         </div>
       </section>
 
-      <ResultSheet
-        appLanguage={appLanguage}
-        record={activeRecord}
-        onToggleFavorite={onToggleFavorite}
-        onClearCurrent={onClearCurrent}
-        onNotify={onNotify}
-      />
+      <div ref={resultAnchorRef}>
+        <ResultSheet
+          appLanguage={appLanguage}
+          record={activeRecord}
+          onToggleFavorite={onToggleFavorite}
+          onClearCurrent={onClearCurrent}
+          onNotify={onNotify}
+        />
+      </div>
     </div>
   );
 }

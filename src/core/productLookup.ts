@@ -4,17 +4,26 @@ export interface IngredientInsight {
   role: string;
 }
 
+export type ProductSourceName =
+  | 'Open Food Facts'
+  | 'Open Beauty Facts'
+  | 'Open Products Facts'
+  | 'UPC Global Catalog'
+  | 'Multi-Source Catalog';
+
 export interface OpenFoodFactsProduct {
   code: string;
   found: boolean;
   fromCache?: boolean;
-  sourceName?: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts';
+  sourceName?: ProductSourceName;
   classification: string;
   isAlcoholic: boolean;
   alcoholAbv?: string;
   name?: string;
   brand?: string;
   quantity?: string;
+  description?: string;
+  priceRange?: string;
   imageUrl?: string;
   nutriscoreGrade?: string;
   novaGroup?: number;
@@ -24,7 +33,7 @@ export interface OpenFoodFactsProduct {
   allergens: string[];
 }
 
-interface RawProductFields {
+export interface RawProductFields {
   code?: string;
   product_name?: string;
   brands?: string;
@@ -42,6 +51,19 @@ interface RawProductFields {
   };
 }
 
+export interface RawUpcItem {
+  ean?: string;
+  upc?: string;
+  title?: string;
+  description?: string;
+  brand?: string;
+  category?: string;
+  size?: string;
+  images?: string[];
+  lowest_recorded_price?: number;
+  highest_recorded_price?: number;
+}
+
 interface RawOpenProductResponse {
   status?: number;
   product?: RawProductFields;
@@ -51,7 +73,14 @@ interface RawOpenSearchResponse {
   products?: RawProductFields[];
 }
 
-const PRODUCT_CACHE_KEY = 'mumscan_product_cache_v1';
+interface ServerlessProductApiPayload {
+  code: string;
+  openFactsSource: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts' | null;
+  openFactsProduct: RawProductFields | null;
+  upcItem: RawUpcItem | null;
+}
+
+const PRODUCT_CACHE_KEY = 'mumscan_product_cache_v2';
 const MEMORY_CACHE = new Map<string, OpenFoodFactsProduct>();
 
 const PRODUCT_FIELDS = [
@@ -110,14 +139,14 @@ function readPersistentCache(): Record<string, OpenFoodFactsProduct> {
 
 function writePersistentCache(code: string, product: OpenFoodFactsProduct): void {
   MEMORY_CACHE.set(code, product);
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (!product.found || typeof window === 'undefined' || !window.localStorage) return;
   try {
     const current = readPersistentCache();
     current[code] = { ...product, fromCache: true };
     const entries = Object.entries(current).slice(-300);
     window.localStorage.setItem(PRODUCT_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
-    // Ignore storage quota errors
+    // Ignore quota errors
   }
 }
 
@@ -197,10 +226,11 @@ export function parseIngredientsWithFunctions(ingredientsText?: string): Ingredi
 
 function classifyProduct(
   categories: string[],
-  sourceName: OpenFoodFactsProduct['sourceName'],
+  sourceName: ProductSourceName,
   alcoholAbvNum?: number,
+  extraContext = '',
 ): { classification: string; isAlcoholic: boolean } {
-  const joined = categories.join(' ').toLowerCase();
+  const joined = `${categories.join(' ')} ${extraContext}`.toLowerCase();
 
   if (/\b(perfumes?|fragrances?|eau de parfum|eau de toilette|colognes?)\b/.test(joined)) {
     return { classification: 'Perfume & Fragrance', isAlcoholic: false };
@@ -214,7 +244,7 @@ function classifyProduct(
 
   const isAlcoholic =
     (typeof alcoholAbvNum === 'number' && alcoholAbvNum > 0) ||
-    /\b(alcoholic|beer|wine|whisky|whiskey|vodka|rum|gin|liqueur|spirits|cider|champagne)\b/.test(
+    /\b(alcoholic|beer|wine|whisky|whiskey|bourbon|vodka|rum|gin|liqueur|spirits|cider|champagne|liquor)\b/.test(
       joined,
     );
 
@@ -227,19 +257,27 @@ function classifyProduct(
   if (sourceName === 'Open Products Facts') {
     return { classification: 'Household & General Product', isAlcoholic: false };
   }
+  if (sourceName === 'UPC Global Catalog') {
+    return { classification: 'Retail Product', isAlcoholic: false };
+  }
   return { classification: 'Food & Grocery Product', isAlcoholic: false };
 }
 
 function parseRawProductFields(
   barcode: string,
   p: RawProductFields,
-  sourceName: OpenFoodFactsProduct['sourceName'],
+  sourceName: ProductSourceName,
 ): OpenFoodFactsProduct {
   const allergens = (p.allergens_tags ?? []).map(formatTag).filter(Boolean);
   const categories = (p.categories_tags ?? []).map(formatTag).filter(Boolean);
   const labels = (p.labels_tags ?? []).map(formatTag).filter(Boolean);
   const alcoholVal = p.nutriments?.alcohol_100g ?? p.nutriments?.alcohol;
-  const { classification, isAlcoholic } = classifyProduct(categories, sourceName, alcoholVal);
+  const { classification, isAlcoholic } = classifyProduct(
+    categories,
+    sourceName,
+    alcoholVal,
+    `${p.product_name ?? ''} ${p.brands ?? ''}`,
+  );
 
   const highlights: string[] = [];
   if (isAlcoholic && typeof alcoholVal === 'number' && alcoholVal > 0) {
@@ -280,10 +318,103 @@ function parseRawProductFields(
   };
 }
 
+function formatPriceRange(low?: number, high?: number): string | undefined {
+  const validLow = typeof low === 'number' && low > 0 ? low : undefined;
+  const validHigh = typeof high === 'number' && high > 0 ? high : undefined;
+  if (validLow && validHigh && validHigh > validLow) {
+    return `$${validLow.toFixed(2)} – $${validHigh.toFixed(2)}`;
+  }
+  if (validLow) return `~$${validLow.toFixed(2)}`;
+  if (validHigh) return `~$${validHigh.toFixed(2)}`;
+  return undefined;
+}
+
+/**
+ * Merges Open Facts data with UPCitemdb global retail metadata so sparse bottles
+ * (such as liquors, fragrances, or retail goods) show complete titles, descriptions, photos, and price guides.
+ */
+export function mergeExternalProductSources(
+  barcode: string,
+  openFactsProduct: RawProductFields | null,
+  openFactsSource: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts' | null,
+  upcItem: RawUpcItem | null,
+): OpenFoodFactsProduct {
+  if (!openFactsProduct && !upcItem) {
+    return {
+      code: barcode,
+      found: false,
+      classification: 'Unlisted Product',
+      isAlcoholic: false,
+      highlights: [],
+      ingredientBreakdown: [],
+      allergens: [],
+    };
+  }
+
+  const base = openFactsProduct
+    ? parseRawProductFields(barcode, openFactsProduct, openFactsSource ?? 'Open Food Facts')
+    : null;
+
+  const upcCategories = upcItem?.category ? [upcItem.category] : [];
+  const upcClassification = classifyProduct(
+    upcCategories,
+    base?.sourceName ?? 'UPC Global Catalog',
+    undefined,
+    `${upcItem?.title ?? ''} ${upcItem?.description ?? ''}`,
+  );
+
+  const isAlcoholic = Boolean(base?.isAlcoholic || upcClassification.isAlcoholic);
+  const classification = base?.classification && base.classification !== 'Food & Grocery Product'
+    ? base.classification
+    : upcClassification.classification;
+
+  const upcTitle = upcItem?.title?.trim();
+  const baseName = base?.name;
+  const mergedName =
+    upcTitle && (!baseName || upcTitle.length > baseName.length) ? upcTitle : baseName || upcTitle;
+
+  const highlights = [...(base?.highlights ?? [])];
+  if (isAlcoholic && !highlights.some((h) => /alcohol/i.test(h))) {
+    highlights.unshift('Contains Alcohol (verify ABV on bottle label)');
+  }
+  if (upcItem?.category) {
+    const cleanCat = upcItem.category.trim();
+    if (cleanCat && !highlights.some((h) => h.toLowerCase().includes(cleanCat.toLowerCase()))) {
+      highlights.push(`Retail Category: ${cleanCat}`);
+    }
+  }
+
+  const priceRange = formatPriceRange(upcItem?.lowest_recorded_price, upcItem?.highest_recorded_price);
+  const sourceName: ProductSourceName =
+    base && upcItem ? 'Multi-Source Catalog' : base?.sourceName ?? 'UPC Global Catalog';
+
+  return {
+    code: barcode,
+    found: true,
+    fromCache: false,
+    sourceName,
+    classification,
+    isAlcoholic,
+    alcoholAbv: base?.alcoholAbv,
+    name: mergedName,
+    brand: base?.brand || upcItem?.brand?.trim() || undefined,
+    quantity: base?.quantity || upcItem?.size?.trim() || undefined,
+    description: upcItem?.description?.trim() || undefined,
+    priceRange,
+    imageUrl: base?.imageUrl || upcItem?.images?.[0]?.trim() || undefined,
+    nutriscoreGrade: base?.nutriscoreGrade,
+    novaGroup: base?.novaGroup,
+    highlights: Array.from(new Set(highlights)).slice(0, 6),
+    ingredientsRaw: base?.ingredientsRaw,
+    ingredientBreakdown: base?.ingredientBreakdown ?? [],
+    allergens: base?.allergens ?? [],
+  };
+}
+
 export function parseOpenProductResponse(
   barcode: string,
   payload: RawOpenProductResponse,
-  sourceName: OpenFoodFactsProduct['sourceName'] = 'Open Food Facts',
+  sourceName: ProductSourceName = 'Open Food Facts',
 ): OpenFoodFactsProduct {
   if (payload.status !== 1 || !payload.product) {
     return {
@@ -301,7 +432,7 @@ export function parseOpenProductResponse(
 
 const WORLD_ENDPOINTS: Array<{
   origin: string;
-  sourceName: NonNullable<OpenFoodFactsProduct['sourceName']>;
+  sourceName: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts';
 }> = [
   { origin: 'https://world.openfoodfacts.org', sourceName: 'Open Food Facts' },
   { origin: 'https://world.openbeautyfacts.org', sourceName: 'Open Beauty Facts' },
@@ -309,7 +440,8 @@ const WORLD_ENDPOINTS: Array<{
 ];
 
 /**
- * Cache-first worldwide barcode lookup: reads local cache first, queries global Open Facts APIs only on miss.
+ * Cache-first worldwide barcode lookup: reads local cache v2 first, queries /api/product
+ * (Open Facts + UPCitemdb merged) with browser-direct fallback for local dev.
  */
 export async function lookupProductByBarcode(
   barcode: string,
@@ -333,26 +465,57 @@ export async function lookupProductByBarcode(
     return cached;
   }
 
-  let sawNetworkSuccess = false;
-  for (const endpoint of WORLD_ENDPOINTS) {
-    const url = `${endpoint.origin}/api/v2/product/${encodeURIComponent(cleanCode)}.json?fields=${PRODUCT_FIELDS}`;
-    const response = await fetch(url, {
-      signal,
-      headers: { Accept: 'application/json' },
-    });
-
-    if (response.status === 404) {
-      sawNetworkSuccess = true;
-      continue;
+  // 1. Prefer server-side multi-source aggregator (/api/product on Vercel)
+  if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
+    try {
+      const apiRes = await fetch(`/api/product?code=${encodeURIComponent(cleanCode)}`, {
+        signal,
+        headers: { Accept: 'application/json' },
+      });
+      const contentType = apiRes.headers.get('content-type') || '';
+      if (apiRes.ok && contentType.includes('application/json')) {
+        const payload = (await apiRes.json()) as ServerlessProductApiPayload;
+        const merged = mergeExternalProductSources(
+          cleanCode,
+          payload.openFactsProduct,
+          payload.openFactsSource,
+          payload.upcItem,
+        );
+        if (merged.found) {
+          writePersistentCache(cleanCode, merged);
+          return merged;
+        }
+      }
+    } catch {
+      // Fall through cleanly to direct client Open Facts endpoints (e.g. Vite local dev)
     }
-    if (!response.ok) continue;
+  }
 
-    sawNetworkSuccess = true;
-    const data = (await response.json()) as RawOpenProductResponse;
-    const parsed = parseOpenProductResponse(cleanCode, data, endpoint.sourceName);
-    if (parsed.found) {
-      writePersistentCache(cleanCode, parsed);
-      return parsed;
+  // 2. Direct Open Facts fallback (with 12/13-digit leading-zero variant support)
+  const variants = cleanCode.length === 12 ? [`0${cleanCode}`, cleanCode] : [cleanCode];
+  let sawNetworkSuccess = false;
+
+  for (const endpoint of WORLD_ENDPOINTS) {
+    for (const candidate of variants) {
+      const url = `${endpoint.origin}/api/v2/product/${encodeURIComponent(candidate)}.json?fields=${PRODUCT_FIELDS}`;
+      const response = await fetch(url, {
+        signal,
+        headers: { Accept: 'application/json' },
+      });
+
+      if (response.status === 404) {
+        sawNetworkSuccess = true;
+        continue;
+      }
+      if (!response.ok) continue;
+
+      sawNetworkSuccess = true;
+      const data = (await response.json()) as RawOpenProductResponse;
+      const parsed = parseOpenProductResponse(cleanCode, data, endpoint.sourceName);
+      if (parsed.found) {
+        writePersistentCache(cleanCode, parsed);
+        return parsed;
+      }
     }
   }
 
@@ -360,7 +523,7 @@ export async function lookupProductByBarcode(
     throw new Error('Could not reach worldwide product databases.');
   }
 
-  const missing: OpenFoodFactsProduct = {
+  return {
     code: cleanCode,
     found: false,
     classification: 'Unlisted Product',
@@ -369,8 +532,6 @@ export async function lookupProductByBarcode(
     ingredientBreakdown: [],
     allergens: [],
   };
-  writePersistentCache(cleanCode, missing);
-  return missing;
 }
 
 /**

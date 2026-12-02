@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatTag,
   inferIngredientFunction,
+  mergeExternalProductSources,
   parseIngredientsWithFunctions,
   parseOpenProductResponse,
 } from '../productLookup';
@@ -91,5 +92,34 @@ describe('Open Product Facts classification & ingredient functions', () => {
     expect(inferIngredientFunction('Citric Acid')).toContain('Acidity regulator');
     expect(formatTag('en:tree-nuts')).toBe('tree nuts');
     expect(parseOpenProductResponse('00000000', { status: 0 }).found).toBe(false);
+  });
+
+  it('merges sparse Open Facts records with UPCitemdb rich title, description, photo, and price', () => {
+    const merged = mergeExternalProductSources(
+      '082184090466',
+      {
+        brands: "Jack Daniel's",
+        product_name: 'Tennessee Whiskey',
+        categories_tags: ['en:alcoholic-beverages', 'en:whisky'],
+      },
+      'Open Food Facts',
+      {
+        title: "Jack Daniel's Old No. 7 Tennessee Whiskey, 750 mL",
+        description: 'Charcoal mellowed through 10 feet of sugar maple charcoal.',
+        category: 'Food, Beverages & Tobacco > Beverages > Alcoholic Beverages > Liquor & Spirits',
+        images: ['https://example.com/jd.jpg'],
+        lowest_recorded_price: 21.99,
+        highest_recorded_price: 34.99,
+      },
+    );
+
+    expect(merged.found).toBe(true);
+    expect(merged.sourceName).toBe('Multi-Source Catalog');
+    expect(merged.classification).toBe('Alcoholic Beverage');
+    expect(merged.isAlcoholic).toBe(true);
+    expect(merged.name).toBe("Jack Daniel's Old No. 7 Tennessee Whiskey, 750 mL");
+    expect(merged.description).toContain('Charcoal mellowed');
+    expect(merged.priceRange).toBe('$21.99 – $34.99');
+    expect(merged.imageUrl).toBe('https://example.com/jd.jpg');
   });
 });

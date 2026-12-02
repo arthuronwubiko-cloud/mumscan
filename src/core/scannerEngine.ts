@@ -40,6 +40,8 @@ const SUPPORTED_ZXING_FORMATS = [
   BarcodeFormat.EAN_8,
   BarcodeFormat.UPC_A,
   BarcodeFormat.UPC_E,
+  BarcodeFormat.UPC_EAN_EXTENSION,
+  BarcodeFormat.RSS_14,
   BarcodeFormat.CODE_128,
   BarcodeFormat.CODE_39,
   BarcodeFormat.CODE_93,
@@ -51,8 +53,8 @@ function createReader(): BrowserMultiFormatReader {
   hints.set(DecodeHintType.TRY_HARDER, true);
   hints.set(DecodeHintType.POSSIBLE_FORMATS, SUPPORTED_ZXING_FORMATS);
   return new BrowserMultiFormatReader(hints, {
-    delayBetweenScanAttempts: 180,
-    delayBetweenScanSuccess: 350,
+    delayBetweenScanAttempts: 120,
+    delayBetweenScanSuccess: 300,
   });
 }
 

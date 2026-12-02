@@ -18,14 +18,22 @@ export function SkeletonCard({
       aria-busy="true"
       aria-live="polite"
     >
-      {title && (
-        <div style={{ marginBottom: 10 }}>
-          <strong style={{ display: 'block' }}>{title}</strong>
+      <div className="m-loader-wrap">
+        <div className="m-loader-ring" aria-hidden="true">
+          <img src="./favicon.svg" alt="" className="m-loader-logo" />
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <strong style={{ display: 'block' }}>
+            {title || 'Loading inside MumScan...'}
+          </strong>
           {subtitle && (
-            <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>{subtitle}</span>
+            <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+              {subtitle}
+            </span>
           )}
         </div>
-      )}
+      </div>
+
       <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}>
         <div className="skeleton-block skeleton-thumb" />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -37,6 +45,7 @@ export function SkeletonCard({
           <div className="skeleton-block skeleton-line" style={{ width: '52%' }} />
         </div>
       </div>
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {Array.from({ length: rows }).map((_, idx) => (
           <div

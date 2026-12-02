@@ -335,6 +335,7 @@ export function parseScanPayload(
 
   if (
     PRODUCT_BARCODE_FORMATS.has(format) ||
+    /^\d{8,14}$/.test(trimmed) ||
     (LINEAR_BARCODE_FORMATS.has(format) && /^\d{8,14}$/.test(trimmed))
   ) {
     return {

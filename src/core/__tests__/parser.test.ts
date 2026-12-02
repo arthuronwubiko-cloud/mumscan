@@ -60,11 +60,15 @@ describe('parseScanPayload', () => {
     expect(cal.calendar?.title).toBe('Book Club');
   });
 
-  it('parses retail EAN-13 barcodes and plain text fallback', () => {
+  it('parses retail EAN-13 barcodes, numeric UNKNOWN barcodes, and plain text fallback', () => {
     const product = parseScanPayload('0123456789012', 'EAN_13');
     expect(product.kind).toBe('product');
     expect(product.product?.lookupUrls.openFoodFacts).toContain('0123456789012');
     expect(getFriendlyFormatLabel('EAN_13')).toBe('Product Barcode (EAN-13)');
+
+    const unknownNumeric = parseScanPayload('082184090466', 'UNKNOWN');
+    expect(unknownNumeric.kind).toBe('product');
+    expect(unknownNumeric.product?.code).toBe('082184090466');
 
     const text = parseScanPayload('Locker #42');
     expect(text.kind).toBe('text');

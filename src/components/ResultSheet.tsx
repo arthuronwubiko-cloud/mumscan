@@ -219,7 +219,8 @@ export function ResultSheet({
           {productLookup.status === 'loading' && (
             <SkeletonCard
               compact
-              title="Checking local cache & worldwide catalog..."
+              title="Looking up product details across global databases..."
+              subtitle="Checking local cache, Open Facts, and UPC Global Catalog"
               rows={3}
             />
           )}
@@ -247,6 +248,11 @@ export function ResultSheet({
                           ? 'Local Cache (Offline Ready)'
                           : `${productLookup.data.sourceName} (Live)`}
                       </span>
+                      {productLookup.data.priceRange && (
+                        <span className="pill">
+                          Typical Price: {productLookup.data.priceRange}
+                        </span>
+                      )}
                       {productLookup.data.nutriscoreGrade && (
                         <span className="pill">
                           Nutri-Score: {productLookup.data.nutriscoreGrade}
@@ -264,6 +270,12 @@ export function ResultSheet({
                           ? `Listed alcohol strength: ${productLookup.data.alcoholAbv}.`
                           : 'Classified as containing alcohol — verify strength on bottle label.'}
                       </div>
+                    )}
+
+                    {productLookup.data.description && (
+                      <p style={{ margin: '0 0 10px', fontSize: '0.94rem', color: 'var(--text-primary)' }}>
+                        <strong>About This Product:</strong> {productLookup.data.description}
+                      </p>
                     )}
 
                     {productLookup.data.highlights.length > 0 && (

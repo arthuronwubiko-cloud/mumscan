@@ -920,7 +920,46 @@ textarea:focus-visible {
   }
 }
 
-/* Lazy Loading & Shimmer Skeletons */
+/* Lazy Loading, Twisting M Emblem & Shimmer Skeletons */
+@keyframes twist-m-emblem {
+  0% {
+    transform: perspective(260px) rotateY(0deg) scale(1);
+  }
+  50% {
+    transform: perspective(260px) rotateY(180deg) scale(1.06);
+  }
+  100% {
+    transform: perspective(260px) rotateY(360deg) scale(1);
+  }
+}
+
+.m-loader-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.m-loader-ring {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.m-loader-logo {
+  width: 30px;
+  height: 30px;
+  display: block;
+  animation: twist-m-emblem 1.35s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+
 @keyframes whiskey-shimmer {
   0% {
     background-position: -220% 0;
