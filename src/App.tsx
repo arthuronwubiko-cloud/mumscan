@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Globe2, History, Laptop, QrCode, ScanLine, Search, Type } from 'lucide-react';
 import { CORE_LANGUAGES, getStrings } from './core/i18n';
 import { parseScanPayload } from './core/parser';
@@ -16,12 +16,9 @@ import {
   saveTextSizePreference,
 } from './core/storage';
 import { detectRuntimeTarget, getRuntimeLabel, triggerHaptic } from './platform/bridge';
-import { CatalogView } from './components/CatalogView';
-import { GeneratorView } from './components/GeneratorView';
-import { HistoryView } from './components/HistoryView';
 import { OnboardingModal } from './components/OnboardingModal';
-import { PlatformOverview } from './components/PlatformOverview';
 import { ScannerView } from './components/ScannerView';
+import { SkeletonCard } from './components/SkeletonCard';
 import type {
   AppLanguage,
   AppTab,
@@ -31,6 +28,19 @@ import type {
   ScanSource,
   TextSizePreference,
 } from './types/scan';
+
+const CatalogView = lazy(() =>
+  import('./components/CatalogView').then((m) => ({ default: m.CatalogView })),
+);
+const GeneratorView = lazy(() =>
+  import('./components/GeneratorView').then((m) => ({ default: m.GeneratorView })),
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView })),
+);
+const PlatformOverview = lazy(() =>
+  import('./components/PlatformOverview').then((m) => ({ default: m.PlatformOverview })),
+);
 
 const FONT_OPTIONS: Array<{ id: FontPreset; label: string }> = [
   { id: 'editorial', label: 'Font: Whiskey Cream (Georgia & Segoe)' },
@@ -179,19 +189,21 @@ export function App() {
   const navItems: Array<{
     id: AppTab;
     label: string;
+    mobileLabel: string;
     icon: typeof ScanLine;
     badge?: number;
   }> = [
-    { id: 'scan', label: strings.tabs.scan, icon: ScanLine },
-    { id: 'catalog', label: strings.tabs.catalog, icon: Search },
-    { id: 'create', label: strings.tabs.create, icon: QrCode },
+    { id: 'scan', label: strings.tabs.scan, mobileLabel: 'Scan', icon: ScanLine },
+    { id: 'catalog', label: strings.tabs.catalog, mobileLabel: 'Lens', icon: Search },
+    { id: 'create', label: strings.tabs.create, mobileLabel: 'Create', icon: QrCode },
     {
       id: 'history',
       label: strings.tabs.history,
+      mobileLabel: 'Saved',
       icon: History,
       badge: history.length > 0 ? history.length : undefined,
     },
-    { id: 'platforms', label: strings.tabs.platforms, icon: Laptop },
+    { id: 'platforms', label: strings.tabs.platforms, mobileLabel: 'Setup', icon: Laptop },
   ];
 
   return (
@@ -215,14 +227,15 @@ export function App() {
             onClick={() => setShowOnboarding(true)}
           >
             <Globe2 size={16} />
-            {strings.guideLangBtn}
+            <span className="desktop-only-label">{strings.guideLangBtn}</span>
+            <span className="mobile-only-label">Guide</span>
           </button>
           <label htmlFor="font-preset-select" className="sr-only">
             Choose Font Style
           </label>
           <select
             id="font-preset-select"
-            className="font-select"
+            className="font-select header-font-select"
             value={fontPreset}
             onChange={(e) => setFontPreset(e.target.value as FontPreset)}
           >
@@ -241,7 +254,12 @@ export function App() {
             }
           >
             <Type size={16} />
-            {textSize === 'large' ? 'Text: Large' : 'A / A+ Text'}
+            <span className="desktop-only-label">
+              {textSize === 'large' ? 'Text: Large' : 'A / A+ Text'}
+            </span>
+            <span className="mobile-only-label">
+              {textSize === 'large' ? 'A+' : 'A'}
+            </span>
           </button>
         </div>
       </header>
@@ -279,46 +297,50 @@ export function App() {
             />
           )}
 
-          {activeTab === 'catalog' && (
-            <CatalogView
-              appLanguage={appLanguage}
-              onSelectBarcode={(barcode, format, source) => {
-                handleScanCaptured(barcode, format, source);
-                setActiveTab('scan');
-              }}
-              onNotify={notify}
-            />
-          )}
+          {activeTab !== 'scan' && (
+            <Suspense fallback={<SkeletonCard title="Loading section..." rows={4} />}>
+              {activeTab === 'catalog' && (
+                <CatalogView
+                  appLanguage={appLanguage}
+                  onSelectBarcode={(barcode, format, source) => {
+                    handleScanCaptured(barcode, format, source);
+                    setActiveTab('scan');
+                  }}
+                  onNotify={notify}
+                />
+              )}
 
-          {activeTab === 'create' && (
-            <GeneratorView
-              onSendToScanner={(payload) => {
-                handleScanCaptured(payload, 'QR_CODE', 'sample');
-                setActiveTab('scan');
-                notify('Loaded your generated QR code into the scanner preview!');
-              }}
-              onNotify={notify}
-            />
-          )}
+              {activeTab === 'create' && (
+                <GeneratorView
+                  onSendToScanner={(payload) => {
+                    handleScanCaptured(payload, 'QR_CODE', 'sample');
+                    setActiveTab('scan');
+                    notify('Loaded your generated QR code into the scanner preview!');
+                  }}
+                  onNotify={notify}
+                />
+              )}
 
-          {activeTab === 'history' && (
-            <HistoryView
-              records={history}
-              onInspect={(rec) => {
-                setActiveRecord(rec);
-                setActiveTab('scan');
-              }}
-              onToggleFavorite={handleToggleFavorite}
-              onDeleteRecord={handleDeleteRecord}
-              onClearAll={() => {
-                setHistory([]);
-                setActiveRecord(null);
-              }}
-              onNotify={notify}
-            />
-          )}
+              {activeTab === 'history' && (
+                <HistoryView
+                  records={history}
+                  onInspect={(rec) => {
+                    setActiveRecord(rec);
+                    setActiveTab('scan');
+                  }}
+                  onToggleFavorite={handleToggleFavorite}
+                  onDeleteRecord={handleDeleteRecord}
+                  onClearAll={() => {
+                    setHistory([]);
+                    setActiveRecord(null);
+                  }}
+                  onNotify={notify}
+                />
+              )}
 
-          {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
+              {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
+            </Suspense>
+          )}
         </main>
       </div>
 
@@ -333,7 +355,7 @@ export function App() {
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={20} />
-              <span>{item.label}</span>
+              <span>{item.mobileLabel}</span>
             </button>
           );
         })}
@@ -343,6 +365,9 @@ export function App() {
         open={showOnboarding}
         appLanguage={appLanguage}
         onSelectLanguage={(lang) => setAppLanguage(lang)}
+        fontPreset={fontPreset}
+        onChangeFontPreset={(preset) => setFontPreset(preset)}
+        fontOptions={FONT_OPTIONS}
         onClose={() => {
           markOnboardingDone();
           setShowOnboarding(false);

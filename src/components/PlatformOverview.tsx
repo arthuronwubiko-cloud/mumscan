@@ -1,5 +1,5 @@
-import { CheckCircle2, Copy, Globe, Laptop, Smartphone } from 'lucide-react';
-import { copyText, detectRuntimeTarget, getRuntimeLabel } from '../platform/bridge';
+import { CheckCircle2, Copy, ExternalLink, Globe, Laptop, PackageCheck, Smartphone } from 'lucide-react';
+import { copyText, detectRuntimeTarget, getRuntimeLabel, openExternalSafe } from '../platform/bridge';
 
 interface PlatformOverviewProps {
   onNotify: (message: string) => void;
@@ -7,7 +7,7 @@ interface PlatformOverviewProps {
 
 const COMMANDS = [
   {
-    label: 'Run Web & iPhone Safari Preview',
+    label: 'Run Web & Wi-Fi Safari Preview',
     cmd: 'npm run dev',
   },
   {
@@ -19,7 +19,11 @@ const COMMANDS = [
     cmd: 'npm run desktop:build',
   },
   {
-    label: 'Create iPhone 13+ Native Project (after installing Xcode)',
+    label: 'Create Android Project (requires Android Studio)',
+    cmd: 'npm run android:init && npm run android:open',
+  },
+  {
+    label: 'Create iPhone 14 Pro Max / iOS 16+ Project (requires Xcode)',
     cmd: 'npm run ios:init && npm run ios:open',
   },
 ];
@@ -28,36 +32,61 @@ export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
   const runtime = detectRuntimeTarget();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <section className="panel-card">
         <div className="chip-row">
           <span className="pill pill-accent">Running Now: {getRuntimeLabel(runtime)}</span>
         </div>
-        <h2 className="section-heading">Works across Web, MacBook, and iPhone 13+</h2>
+        <h2 className="section-heading">Works across iPhone, Android, MacBook &amp; Web</h2>
         <p className="section-lead">
-          One clean codebase powers your desktop, browser, and iPhone—with zero ads and no
-          hidden tracking.
+          One clean codebase powers your phone, desktop, and web app—with zero ads, in-app Visual
+          Lens, and wireless updates.
         </p>
 
-        <div className="two-col-grid" style={{ marginTop: 18 }}>
+        <div className="two-col-grid" style={{ marginTop: 16 }}>
           <div className="history-item">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Smartphone size={22} color="var(--accent-primary)" />
-              <h3 style={{ margin: 0 }}>Putting It on Mom&apos;s iPhone 13+</h3>
+              <h3 style={{ margin: 0 }}>iPhone 14 Pro Max &amp; iOS</h3>
             </div>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              <strong>Easiest way (no cables):</strong> Host the built <code>dist/</code> folder on
-              any free HTTPS site (such as Vercel, Netlify, or Cloudflare Pages), open that link
-              in <strong>Safari</strong> on her iPhone, tap <strong>Share</strong> &rarr;{' '}
-              <strong>Add to Home Screen</strong>. It installs like a regular app with full
-              rear-camera scanning!
+              <strong>Fastest &amp; Wireless Updates:</strong> Open{' '}
+              <code>https://mumscan.vercel.app</code> in <strong>Safari</strong>, tap{' '}
+              <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong>. It installs with
+              the Greek <strong>M</strong> icon, full rear-camera scanning, and automatic wireless
+              updates.
             </p>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              <strong>App-style USB install (Capacitor):</strong> Install <strong>Xcode</strong> on
-              your Mac, plug her iPhone in, and run <code>npm run ios:init</code> &rarr;{' '}
-              <code>npm run ios:open</code> (templates in <code>platform/ios/</code> already
-              target iOS 16.0+ for iPhone 13 and newer).
+              <strong>Native Xcode Build:</strong> Ready in <code>platform/ios/</code> targeting iOS
+              16.0+. Run <code>npm run ios:init && npm run ios:open</code> once Xcode is installed.
             </p>
+          </div>
+
+          <div className="history-item">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <PackageCheck size={22} color="var(--accent-primary)" />
+              <h3 style={{ margin: 0 }}>Android APK (Cloud Built)</h3>
+            </div>
+            <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+              Because Android Studio is not installed on this Mac, every push to GitHub
+              automatically builds a downloadable <code>app-debug.apk</code> (
+              <code>MumScan-android-apk</code>) in the cloud via GitHub Actions!
+            </p>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 42 }}
+                onClick={() =>
+                  void openExternalSafe(
+                    'https://github.com/arthuronwubiko-cloud/mumscan/actions/workflows/android-apk.yml',
+                  )
+                }
+              >
+                <ExternalLink size={17} />
+                Download Android APK Builds
+              </button>
+            </div>
           </div>
 
           <div className="history-item">
@@ -66,9 +95,9 @@ export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
               <h3 style={{ margin: 0 }}>MacBook &amp; Web Desktop</h3>
             </div>
             <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              <strong>Mac Desktop (Electron):</strong> Supports MacBook webcam, drag-and-drop
-              screenshots, and instant <code>Cmd+Shift+V</code> clipboard scanning. Ready for both
-              Apple Silicon and Intel Macs.
+              <strong>Mac Desktop (Electron):</strong> Supports MacBook camera, drag-and-drop
+              screenshots, and instant <code>Cmd+Shift+V</code> clipboard scanning on Apple Silicon
+              and Intel Macs.
             </p>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--status-safe)' }}>
               <Globe size={18} />
@@ -82,10 +111,10 @@ export function PlatformOverview({ onNotify }: PlatformOverviewProps) {
         <h2 className="section-heading">Top-50 Store Features Included</h2>
         <div className="detail-grid" style={{ marginTop: 14 }}>
           {[
+            '100% In-App Visual Lens (lazy-loaded MobileNet + Tesseract.js OCR + Wikipedia overview + ingredient functions)',
             'Auto-focus QR, Data Matrix, Aztec, PDF417, EAN-13/8, UPC-A/E & Code 128 capture',
             'Pre-navigation Link Safety Check (detects IP links, @ tricks, punycode, HTTP & shorteners)',
-            'Smart cards for Websites, Wi-Fi (show/copy password), Contacts, Maps, Email, Phone & Products',
-            'Scan Multiple Items (Batch Mode) + Drag & Drop / Photo Library / Clipboard Paste',
+            'Cache-first Worldwide Product Lookup (Food, Drinks, Alcohol, Perfumes, Soaps) + In-App Auto-Translator',
             'Clean QR Generator + Offline Searchable History + Spreadsheet-Safe CSV / JSON / TXT Export',
           ].map((item) => (
             <div key={item} className="detail-row" style={{ justifyContent: 'flex-start', gap: 10 }}>

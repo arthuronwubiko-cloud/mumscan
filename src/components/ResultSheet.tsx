@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   Languages,
-  Loader2,
   Mail,
   MapPin,
   MessageSquare,
@@ -29,6 +28,7 @@ import {
 } from '../core/translator';
 import type { AppLanguage, ScanRecord } from '../types/scan';
 import { copyText, openExternalSafe, shareContent } from '../platform/bridge';
+import { SkeletonCard } from './SkeletonCard';
 
 interface ResultSheetProps {
   appLanguage: AppLanguage;
@@ -215,108 +215,121 @@ export function ResultSheet({
       )}
 
       {parsed.product && (
-        <div className="product-card">
+        <div style={{ margin: '14px 0' }}>
           {productLookup.status === 'loading' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)' }}>
-              <Loader2 size={18} className="spin-icon" />
-              <span>Looking up product info on Open Food Facts...</span>
-            </div>
+            <SkeletonCard
+              compact
+              title="Checking local cache & worldwide catalog..."
+              rows={3}
+            />
           )}
 
           {productLookup.status === 'loaded' && productLookup.data?.found && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="product-card-body">
-                {productLookup.data.imageUrl && (
-                  <img
-                    src={productLookup.data.imageUrl}
-                    alt={productLookup.data.name || 'Product photo'}
-                    className="product-thumb"
-                  />
-                )}
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="chip-row" style={{ marginBottom: 8 }}>
-                    <span className="pill pill-accent">
-                      {productLookup.data.classification}
-                    </span>
-                    <span className="pill">{productLookup.data.sourceName} (Free)</span>
-                    {productLookup.data.nutriscoreGrade && (
-                      <span className="pill">
-                        Nutri-Score: {productLookup.data.nutriscoreGrade}
+            <div className="product-card" style={{ margin: 0 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="product-card-body">
+                  {productLookup.data.imageUrl && (
+                    <img
+                      src={productLookup.data.imageUrl}
+                      alt={productLookup.data.name || 'Product photo'}
+                      className="product-thumb"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="chip-row" style={{ marginBottom: 8 }}>
+                      <span className="pill pill-accent">
+                        {productLookup.data.classification}
                       </span>
+                      <span className="pill">
+                        {productLookup.data.fromCache
+                          ? 'Local Cache (Offline Ready)'
+                          : `${productLookup.data.sourceName} (Live)`}
+                      </span>
+                      {productLookup.data.nutriscoreGrade && (
+                        <span className="pill">
+                          Nutri-Score: {productLookup.data.nutriscoreGrade}
+                        </span>
+                      )}
+                    </div>
+
+                    {productLookup.data.isAlcoholic && (
+                      <div
+                        className="safety-banner is-caution"
+                        style={{ margin: '0 0 10px', padding: '10px 12px' }}
+                      >
+                        <strong>Alcoholic Beverage Notice:</strong>{' '}
+                        {productLookup.data.alcoholAbv
+                          ? `Listed alcohol strength: ${productLookup.data.alcoholAbv}.`
+                          : 'Classified as containing alcohol — verify strength on bottle label.'}
+                      </div>
+                    )}
+
+                    {productLookup.data.highlights.length > 0 && (
+                      <div style={{ marginBottom: 8 }}>
+                        <strong>Key Highlights &amp; Selling Points:</strong>
+                        <ul className="safety-list" style={{ marginTop: 4 }}>
+                          {productLookup.data.highlights.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {productLookup.data.allergens.length > 0 && (
+                      <p style={{ margin: '0 0 6px', fontSize: '0.92rem' }}>
+                        <strong>Allergens:</strong> {productLookup.data.allergens.join(', ')}
+                      </p>
                     )}
                   </div>
-
-                  {productLookup.data.isAlcoholic && (
-                    <div
-                      className="safety-banner is-caution"
-                      style={{ margin: '0 0 10px', padding: '10px 12px' }}
-                    >
-                      <strong>Alcoholic Beverage Notice:</strong>{' '}
-                      {productLookup.data.alcoholAbv
-                        ? `Listed alcohol strength: ${productLookup.data.alcoholAbv}.`
-                        : 'Classified as containing alcohol — verify strength on bottle label.'}
-                    </div>
-                  )}
-
-                  {productLookup.data.highlights.length > 0 && (
-                    <div style={{ marginBottom: 8 }}>
-                      <strong>Key Highlights &amp; Selling Points:</strong>
-                      <ul className="safety-list" style={{ marginTop: 4 }}>
-                        {productLookup.data.highlights.map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {productLookup.data.allergens.length > 0 && (
-                    <p style={{ margin: '0 0 6px', fontSize: '0.92rem' }}>
-                      <strong>Allergens:</strong> {productLookup.data.allergens.join(', ')}
-                    </p>
-                  )}
                 </div>
-              </div>
 
-              {productLookup.data.ingredientBreakdown.length > 0 && (
-                <div>
-                  <strong style={{ display: 'block', marginBottom: 6 }}>
-                    Ingredients &amp; What Each Does ({productLookup.data.ingredientBreakdown.length}):
-                  </strong>
-                  <div className="detail-grid" style={{ margin: 0 }}>
-                    {productLookup.data.ingredientBreakdown.map((item) => (
-                      <div
-                        key={`${item.name}-${item.percentage ?? ''}`}
-                        className="detail-row"
-                        style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-hairline)' }}
-                      >
-                        <strong>
-                          {item.name}
-                          {item.percentage ? ` (${item.percentage})` : ''}
-                        </strong>
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                          {item.role}
-                        </span>
-                      </div>
-                    ))}
+                {productLookup.data.ingredientBreakdown.length > 0 && (
+                  <div>
+                    <strong style={{ display: 'block', marginBottom: 6 }}>
+                      Ingredients &amp; What Each Does ({productLookup.data.ingredientBreakdown.length}):
+                    </strong>
+                    <div className="detail-grid" style={{ margin: 0 }}>
+                      {productLookup.data.ingredientBreakdown.map((item) => (
+                        <div
+                          key={`${item.name}-${item.percentage ?? ''}`}
+                          className="detail-row"
+                          style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-hairline)' }}
+                        >
+                          <strong>
+                            {item.name}
+                            {item.percentage ? ` (${item.percentage})` : ''}
+                          </strong>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                            {item.role}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
 
           {productLookup.status === 'loaded' && !productLookup.data?.found && (
-            <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              No match found in Open Food / Beauty / Products Facts for barcode{' '}
-              <code>{parsed.product.code}</code>. Use <strong>Compare Prices Online</strong> below
-              to look it up directly across stores.
-            </p>
+            <div className="product-card" style={{ margin: 0 }}>
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                No match found in Open Food / Beauty / Products Facts for barcode{' '}
+                <code>{parsed.product.code}</code>. Use <strong>Compare Prices Online</strong> below
+                to look it up directly across stores.
+              </p>
+            </div>
           )}
 
           {productLookup.status === 'error' && (
-            <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-              Could not load live product info right now (offline or busy). You can still copy
-              or search barcode <code>{parsed.product.code}</code> online below.
-            </p>
+            <div className="product-card" style={{ margin: 0 }}>
+              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                Could not load live product info right now (offline or busy). You can still copy
+                or search barcode <code>{parsed.product.code}</code> online below.
+              </p>
+            </div>
           )}
         </div>
       )}
