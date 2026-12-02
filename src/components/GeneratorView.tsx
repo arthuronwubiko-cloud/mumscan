@@ -327,7 +327,7 @@ export function GeneratorView({ onSendToScanner, onNotify }: GeneratorViewProps)
 
         <div className="field-group" style={{ marginBottom: 0 }}>
           <label htmlFor="qr-ecc" className="field-label">
-            Print Durability (Error Correction)
+            Print Quality
           </label>
           <select
             id="qr-ecc"
@@ -335,10 +335,10 @@ export function GeneratorView({ onSendToScanner, onNotify }: GeneratorViewProps)
             value={ecc}
             onChange={(e) => setEcc(e.target.value as EccLevel)}
           >
-            <option value="L">Light (Compact dots)</option>
+            <option value="L">Compact</option>
             <option value="M">Standard (Recommended)</option>
-            <option value="Q">High (Great for stickers &amp; printouts)</option>
-            <option value="H">Extra Durable (Works even if slightly scuffed)</option>
+            <option value="Q">High (Best for stickers and printouts)</option>
+            <option value="H">Extra Durable (Works even if smudged)</option>
           </select>
         </div>
       </section>

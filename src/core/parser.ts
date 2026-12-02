@@ -343,7 +343,7 @@ export function parseScanPayload(
       kindLabel: 'Product Barcode',
       formatLabel,
       title: trimmed,
-      subtitle: 'Look up product nutrition, reviews, or store prices online',
+      subtitle: 'Checking product details, nutrition, and store prices',
       rawValue,
       product: {
         code: trimmed,

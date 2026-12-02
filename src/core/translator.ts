@@ -1,3 +1,4 @@
+import { idbGetTranslation, idbSetTranslation } from './idbCache';
 import type { AppLanguage } from '../types/scan';
 
 export interface TranslationResult {
@@ -150,8 +151,20 @@ export async function autoTranslateText(
   }
 
   const cacheKey = `${detected}|${targetLang}|${clean}`;
+  const idbHit = await idbGetTranslation(cacheKey);
+  if (idbHit) {
+    return {
+      originalText: clean,
+      translatedText: idbHit,
+      detectedLang: detected,
+      targetLang,
+      fromCache: true,
+    };
+  }
+
   const cache = loadTranslationCache();
   if (cache[cacheKey]) {
+    void idbSetTranslation(cacheKey, cache[cacheKey]);
     return {
       originalText: clean,
       translatedText: cache[cacheKey],
@@ -179,6 +192,7 @@ export async function autoTranslateText(
 
   cache[cacheKey] = translated;
   saveTranslationCache(cache);
+  void idbSetTranslation(cacheKey, translated);
 
   return {
     originalText: clean,

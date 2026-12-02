@@ -7,7 +7,6 @@ import {
   ImagePlus,
   Layers,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { getStrings } from '../core/i18n';
 import {
@@ -26,6 +25,7 @@ interface ScannerViewProps {
   onScanCaptured: (rawValue: string, format: ScanFormat, source: ScanSource, batchId?: string) => void;
   onToggleFavorite: (id: string) => void;
   onClearCurrent: () => void;
+  onOpenLens?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -35,6 +35,7 @@ export function ScannerView({
   onScanCaptured,
   onToggleFavorite,
   onClearCurrent,
+  onOpenLens,
   onNotify,
 }: ScannerViewProps) {
   const strings = getStrings(appLanguage);
@@ -42,6 +43,7 @@ export function ScannerView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resultAnchorRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<LiveScannerSession | null>(null);
+  const cameraAttemptRef = useRef(0);
 
   const scrollToResult = useCallback(() => {
     window.setTimeout(() => {
@@ -61,6 +63,7 @@ export function ScannerView({
   const [isDragOver, setIsDragOver] = useState(false);
 
   const stopCamera = useCallback(() => {
+    cameraAttemptRef.current += 1;
     sessionRef.current?.stop();
     sessionRef.current = null;
     setIsScanning(false);
@@ -70,7 +73,9 @@ export function ScannerView({
 
   useEffect(() => {
     return () => {
+      cameraAttemptRef.current += 1;
       sessionRef.current?.stop();
+      sessionRef.current = null;
     };
   }, []);
 
@@ -78,6 +83,7 @@ export function ScannerView({
     async (overrideDeviceId?: string) => {
       if (!videoRef.current) return;
       stopCamera();
+      const attemptId = ++cameraAttemptRef.current;
       setCameraError(null);
 
       try {
@@ -99,22 +105,30 @@ export function ScannerView({
           },
         });
 
+        if (cameraAttemptRef.current !== attemptId) {
+          session.stop();
+          return;
+        }
+
         sessionRef.current = session;
         setIsScanning(true);
         setTorchSupported(session.supportsTorch());
 
         const available = await listVideoCameras();
-        setCameras(available);
+        if (cameraAttemptRef.current === attemptId) {
+          setCameras(available);
+        }
       } catch (err) {
+        if (cameraAttemptRef.current !== attemptId) return;
         const msg =
           err instanceof Error
             ? err.message
-            : 'Camera could not start. Check camera permission in Safari or System Settings.';
+            : 'Camera could not start. Check camera permission in browser settings.';
         setCameraError(msg);
         stopCamera();
       }
     },
-    [batchId, batchMode, onScanCaptured, selectedCameraId, stopCamera],
+    [batchId, batchMode, onScanCaptured, scrollToResult, selectedCameraId, stopCamera],
   );
 
   const handleToggleTorch = async () => {
@@ -134,7 +148,7 @@ export function ScannerView({
     if (next) {
       setBatchCount(0);
       setBatchId(`batch-${Date.now()}`);
-      onNotify('Scan Multiple Items turned on — keep pointing at codes one after another.');
+      onNotify('Batch scanning is on. Point at codes one after another.');
     } else {
       setBatchId(undefined);
     }
@@ -145,7 +159,7 @@ export function ScannerView({
       const decoded = await decodeImageSource(file);
       onScanCaptured(decoded.rawValue, decoded.format, 'image');
       scrollToResult();
-      onNotify('Found a code in your photo!');
+      onNotify('Found a code in your photo.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not find a code in that photo.');
     }
@@ -158,7 +172,7 @@ export function ScannerView({
         try {
           const decoded = await decodeImageSource(dataUrl);
           onScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
-          onNotify('Scanned the image from your clipboard!');
+          onNotify('Scanned the image from your clipboard.');
           return;
         } catch (err) {
           onNotify(err instanceof Error ? err.message : 'No code found in clipboard image.');
@@ -178,16 +192,16 @@ export function ScannerView({
             const blob = await item.getType(imageType);
             const decoded = await decodeImageSource(blob);
             onScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
-            onNotify('Scanned the image from your clipboard!');
+            onNotify('Scanned the image from your clipboard.');
             return;
           }
         }
-        onNotify('No image found in clipboard — you can also press Cmd+V anywhere.');
+        onNotify('No image found in clipboard. You can also press Cmd+V anywhere.');
       } catch {
-        onNotify('Tip: press Cmd+V anywhere in the window or use Scan from Photos.');
+        onNotify('Press Cmd+V anywhere in the window or choose Scan from Photos.');
       }
     } else {
-      onNotify('Use Scan from Photos on this browser to pick a saved screenshot.');
+      onNotify('Use Scan from Photos on this browser to pick a saved image.');
     }
   };
 
@@ -222,10 +236,10 @@ export function ScannerView({
           {!isScanning && (
             <div className="viewfinder-idle">
               <ShieldCheck size={42} color="#6EE7B7" />
-              <h3 className="viewfinder-idle-title">Camera is resting</h3>
+              <h3 className="viewfinder-idle-title">Camera is ready</h3>
               <p className="viewfinder-idle-sub">
-                Tap <strong>Start Camera Scan</strong> below, or choose a screenshot from your
-                Photos anytime.
+                Tap <strong>{strings.startCamera}</strong> below, or choose a photo from your
+                library anytime.
               </p>
             </div>
           )}
@@ -242,6 +256,10 @@ export function ScannerView({
             </div>
           )}
         </div>
+
+        <p style={{ margin: '8px 0 0', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+          Center any barcode or QR code inside the frame.
+        </p>
 
         {cameraError && (
           <div className="safety-banner is-caution" role="alert" style={{ marginBottom: 0 }}>
@@ -314,7 +332,7 @@ export function ScannerView({
                 }
               }}
             >
-              <option value="">Automatic (Rear Camera on iPhone)</option>
+              <option value="">Automatic (Rear Camera on Phone)</option>
               {cameras.map((cam) => (
                 <option key={cam.deviceId} value={cam.deviceId}>
                   {cam.label}
@@ -340,7 +358,7 @@ export function ScannerView({
         />
 
         <div
-          className={`dropzone ${isDragOver ? 'is-dragover' : ''}`}
+          className={`dropzone desktop-dropzone ${isDragOver ? 'is-dragover' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
             setIsDragOver(true);
@@ -356,24 +374,24 @@ export function ScannerView({
           }}
         >
           <span>
-            <strong>Mac Tip:</strong> Drag any screenshot here, or press <code>Cmd+V</code> to scan
-            a copied image.
+            <strong>Tip:</strong> Drop a screenshot here or press <code>Cmd+V</code> to scan a
+            copied image.
           </span>
         </div>
 
         <div className="sample-strip">
           <p className="field-label" style={{ margin: '0 0 8px' }}>
-            <Sparkles size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            Try how it looks with a one-tap example:
+            Try an example scan:
           </p>
           <div className="btn-row">
             <button
               type="button"
               className="btn btn-outline"
               style={{ minHeight: 42, padding: '6px 12px' }}
-              onClick={() =>
-                onScanCaptured('https://www.apple.com/iphone/', 'QR_CODE', 'sample')
-              }
+              onClick={() => {
+                onScanCaptured('https://www.apple.com/iphone/', 'QR_CODE', 'sample');
+                scrollToResult();
+              }}
             >
               Safe Website
             </button>
@@ -381,9 +399,10 @@ export function ScannerView({
               type="button"
               className="btn btn-outline"
               style={{ minHeight: 42, padding: '6px 12px' }}
-              onClick={() =>
-                onScanCaptured('http://198.51.100.24/verify-card', 'QR_CODE', 'sample')
-              }
+              onClick={() => {
+                onScanCaptured('http://198.51.100.24/verify-card', 'QR_CODE', 'sample');
+                scrollToResult();
+              }}
             >
               Suspicious Link Demo
             </button>
@@ -391,9 +410,10 @@ export function ScannerView({
               type="button"
               className="btn btn-outline"
               style={{ minHeight: 42, padding: '6px 12px' }}
-              onClick={() =>
-                onScanCaptured('WIFI:T:WPA;S:FamilyGuestWiFi;P:GardenTea2026;;', 'QR_CODE', 'sample')
-              }
+              onClick={() => {
+                onScanCaptured('WIFI:T:WPA;S:FamilyGuestWiFi;P:GardenTea2026;;', 'QR_CODE', 'sample');
+                scrollToResult();
+              }}
             >
               Guest Wi-Fi Card
             </button>
@@ -406,7 +426,7 @@ export function ScannerView({
                 scrollToResult();
               }}
             >
-              Grocery Barcode (EAN-13)
+              Nutella Jar (EAN-13)
             </button>
             <button
               type="button"
@@ -417,7 +437,7 @@ export function ScannerView({
                 scrollToResult();
               }}
             >
-              Jack Daniel&apos;s Bottle (UPC)
+              Jack Daniel&apos;s (UPC)
             </button>
           </div>
         </div>
@@ -429,6 +449,7 @@ export function ScannerView({
           record={activeRecord}
           onToggleFavorite={onToggleFavorite}
           onClearCurrent={onClearCurrent}
+          onOpenLens={onOpenLens}
           onNotify={onNotify}
         />
       </div>

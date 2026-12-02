@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -15,8 +16,8 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
   Star,
+  Store,
   Trash2,
   Wifi,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ interface ResultSheetProps {
   record: ScanRecord | null;
   onToggleFavorite: (id: string) => void;
   onClearCurrent: () => void;
+  onOpenLens?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -43,6 +45,7 @@ export function ResultSheet({
   record,
   onToggleFavorite,
   onClearCurrent,
+  onOpenLens,
   onNotify,
 }: ResultSheetProps) {
   const [showWifiPassword, setShowWifiPassword] = useState(false);
@@ -94,10 +97,10 @@ export function ResultSheet({
             Ready to Scan
           </span>
         </div>
-        <h2 className="section-heading">Your scan details appear here</h2>
+        <h2 className="section-heading">Your scan results appear here</h2>
         <p className="section-lead">
-          When you scan a QR code or barcode, we check any website link for safety first so
-          nothing opens by surprise.
+          Website links are checked for safety before anything opens, and barcodes load nutrition,
+          ingredients, and store prices right on this page.
         </p>
         <div className="detail-grid" style={{ marginTop: 18 }}>
           <div className="detail-row">
@@ -106,11 +109,11 @@ export function ResultSheet({
           </div>
           <div className="detail-row">
             <span className="detail-label">Wi-Fi Cards</span>
-            <span>Shows network name &amp; easy password copy</span>
+            <span>Shows network name and password copy</span>
           </div>
           <div className="detail-row">
-            <span className="detail-label">Grocery &amp; Retail Barcodes</span>
-            <span>Free Open Food Facts lookup &amp; price search</span>
+            <span className="detail-label">Product Barcodes</span>
+            <span>Food facts, ingredients, and store prices in one view</span>
           </div>
         </div>
       </section>
@@ -130,9 +133,11 @@ export function ResultSheet({
     try {
       const res = await autoTranslateText(translatableSource, appLanguage);
       setTranslatedText(res.translatedText);
-      onNotify(`Translated from ${getLanguageDisplayName(res.detectedLang)} into ${getLanguageDisplayName(appLanguage)}.`);
+      onNotify(
+        `Translated from ${getLanguageDisplayName(res.detectedLang)} into ${getLanguageDisplayName(appLanguage)}.`,
+      );
     } catch {
-      onNotify('Could not translate right now — check your internet connection.');
+      onNotify('Translation is busy right now. Please check your connection and try again.');
     } finally {
       setIsTranslating(false);
     }
@@ -140,7 +145,7 @@ export function ResultSheet({
 
   const handleCopy = async (value: string, label = 'Copied to clipboard') => {
     const ok = await copyText(value);
-    onNotify(ok ? label : 'Could not copy automatically — please select and copy the text.');
+    onNotify(ok ? label : 'Could not copy automatically. Please select and copy the text.');
   };
 
   const handleOpen = async (url: string) => {
@@ -163,6 +168,36 @@ export function ResultSheet({
     }
   };
 
+  const productData = productLookup.data;
+  const nutrition = productData?.nutritionFacts;
+  const nutritionCells: Array<{ label: string; value: string }> = [];
+  if (nutrition) {
+    if (nutrition.energyKcal !== undefined) {
+      nutritionCells.push({ label: 'Calories (100g)', value: `${nutrition.energyKcal} kcal` });
+    }
+    if (nutrition.fat !== undefined) {
+      nutritionCells.push({ label: 'Fat', value: `${nutrition.fat} g` });
+    }
+    if (nutrition.saturatedFat !== undefined) {
+      nutritionCells.push({ label: 'Sat. Fat', value: `${nutrition.saturatedFat} g` });
+    }
+    if (nutrition.carbs !== undefined) {
+      nutritionCells.push({ label: 'Carbs', value: `${nutrition.carbs} g` });
+    }
+    if (nutrition.sugars !== undefined) {
+      nutritionCells.push({ label: 'Sugars', value: `${nutrition.sugars} g` });
+    }
+    if (nutrition.fiber !== undefined) {
+      nutritionCells.push({ label: 'Fiber', value: `${nutrition.fiber} g` });
+    }
+    if (nutrition.protein !== undefined) {
+      nutritionCells.push({ label: 'Protein', value: `${nutrition.protein} g` });
+    }
+    if (nutrition.salt !== undefined) {
+      nutritionCells.push({ label: 'Salt', value: `${nutrition.salt} g` });
+    }
+  }
+
   return (
     <section className="panel-card" aria-live="polite">
       <div className="chip-row">
@@ -180,13 +215,11 @@ export function ResultSheet({
       </div>
 
       <h2 className="section-heading" style={{ wordBreak: 'break-word' }}>
-        {productLookup.data?.found && productLookup.data.name
-          ? productLookup.data.name
-          : parsed.title}
+        {productData?.found && productData.name ? productData.name : parsed.title}
       </h2>
       <p className="section-lead">
-        {productLookup.data?.found && (productLookup.data.brand || productLookup.data.quantity)
-          ? [productLookup.data.brand, productLookup.data.quantity].filter(Boolean).join(' · ')
+        {productData?.found && (productData.brand || productData.quantity)
+          ? [productData.brand, productData.quantity].filter(Boolean).join(' · ')
           : parsed.subtitle}
       </p>
 
@@ -219,20 +252,19 @@ export function ResultSheet({
           {productLookup.status === 'loading' && (
             <SkeletonCard
               compact
-              title="Looking up product details across global databases..."
-              subtitle="Checking local cache, Open Facts, and UPC Global Catalog"
+              title="Looking up product details and store prices..."
               rows={3}
             />
           )}
 
-          {productLookup.status === 'loaded' && productLookup.data?.found && (
+          {productLookup.status === 'loaded' && productData?.found && (
             <div className="product-card" style={{ margin: 0 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="product-card-body">
-                  {productLookup.data.imageUrl && (
+                  {productData.imageUrl && (
                     <img
-                      src={productLookup.data.imageUrl}
-                      alt={productLookup.data.name || 'Product photo'}
+                      src={productData.imageUrl}
+                      alt={productData.name || 'Product photo'}
                       className="product-thumb"
                       loading="lazy"
                       decoding="async"
@@ -240,74 +272,159 @@ export function ResultSheet({
                   )}
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="chip-row" style={{ marginBottom: 8 }}>
-                      <span className="pill pill-accent">
-                        {productLookup.data.classification}
-                      </span>
+                      <span className="pill pill-accent">{productData.classification}</span>
                       <span className="pill">
-                        {productLookup.data.fromCache
-                          ? 'Local Cache (Offline Ready)'
-                          : `${productLookup.data.sourceName} (Live)`}
+                        {productData.fromCache ? 'Saved Offline' : productData.sourceName}
                       </span>
-                      {productLookup.data.priceRange && (
-                        <span className="pill">
-                          Typical Price: {productLookup.data.priceRange}
-                        </span>
+                      {productData.gs1Origin && (
+                        <span className="pill">Origin: {productData.gs1Origin}</span>
                       )}
-                      {productLookup.data.nutriscoreGrade && (
-                        <span className="pill">
-                          Nutri-Score: {productLookup.data.nutriscoreGrade}
-                        </span>
+                      {productData.priceRange && (
+                        <span className="pill">Typical Price: {productData.priceRange}</span>
+                      )}
+                      {productData.nutriscoreGrade && (
+                        <span className="pill">Nutri-Score {productData.nutriscoreGrade}</span>
+                      )}
+                      {nutrition?.ecoscoreGrade && (
+                        <span className="pill">Eco-Score {nutrition.ecoscoreGrade}</span>
                       )}
                     </div>
 
-                    {productLookup.data.isAlcoholic && (
+                    {productData.isAlcoholic && (
                       <div
                         className="safety-banner is-caution"
                         style={{ margin: '0 0 10px', padding: '10px 12px' }}
                       >
                         <strong>Alcoholic Beverage Notice:</strong>{' '}
-                        {productLookup.data.alcoholAbv
-                          ? `Listed alcohol strength: ${productLookup.data.alcoholAbv}.`
-                          : 'Classified as containing alcohol — verify strength on bottle label.'}
+                        {productData.alcoholAbv
+                          ? `Listed alcohol strength: ${productData.alcoholAbv}.`
+                          : 'Contains alcohol. Check bottle label for strength.'}
                       </div>
                     )}
 
-                    {productLookup.data.description && (
+                    {productData.description && (
                       <p style={{ margin: '0 0 10px', fontSize: '0.94rem', color: 'var(--text-primary)' }}>
-                        <strong>About This Product:</strong> {productLookup.data.description}
+                        <strong>About This Product:</strong> {productData.description}
                       </p>
                     )}
 
-                    {productLookup.data.highlights.length > 0 && (
+                    {productData.usageSummary && (
+                      <p style={{ margin: '0 0 10px', fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                        <strong>Suggested Uses:</strong> {productData.usageSummary.slice(0, 260)}
+                        {productData.usageSummary.length > 260 ? '...' : ''}
+                      </p>
+                    )}
+
+                    {productData.safetyWarnings && (
+                      <div
+                        className="safety-banner is-caution"
+                        style={{ margin: '0 0 10px', padding: '10px 12px' }}
+                      >
+                        <strong>Label Warnings:</strong> {productData.safetyWarnings.slice(0, 260)}
+                        {productData.safetyWarnings.length > 260 ? '...' : ''}
+                      </div>
+                    )}
+
+                    {productData.highlights.length > 0 && (
                       <div style={{ marginBottom: 8 }}>
-                        <strong>Key Highlights &amp; Selling Points:</strong>
+                        <strong>Key Highlights:</strong>
                         <ul className="safety-list" style={{ marginTop: 4 }}>
-                          {productLookup.data.highlights.map((item) => (
+                          {productData.highlights.map((item) => (
                             <li key={item}>{item}</li>
                           ))}
                         </ul>
                       </div>
                     )}
 
-                    {productLookup.data.allergens.length > 0 && (
+                    {productData.allergens.length > 0 && (
                       <p style={{ margin: '0 0 6px', fontSize: '0.92rem' }}>
-                        <strong>Allergens:</strong> {productLookup.data.allergens.join(', ')}
+                        <strong>Allergens:</strong> {productData.allergens.join(', ')}
                       </p>
                     )}
                   </div>
                 </div>
 
-                {productLookup.data.ingredientBreakdown.length > 0 && (
+                {/* In-App Food & Nutrition Facts */}
+                {(nutritionCells.length > 0 || nutrition?.servingSize) && (
+                  <div className="subcard-panel">
+                    <div className="subcard-head">
+                      <strong>Nutrition &amp; Food Facts</strong>
+                      {nutrition?.servingSize && (
+                        <span className="pill">Serving: {nutrition.servingSize}</span>
+                      )}
+                    </div>
+                    {nutritionCells.length > 0 && (
+                      <div className="nutrition-grid">
+                        {nutritionCells.map((cell) => (
+                          <div key={cell.label} className="nutrition-cell">
+                            <span className="nutrition-label">{cell.label}</span>
+                            <strong className="nutrition-val">{cell.value}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* In-App Store Prices & Retailers */}
+                {(productData.storeOffers.length > 0 ||
+                  productData.priceRange ||
+                  productData.retailStores.length > 0) && (
+                  <div className="subcard-panel">
+                    <div className="subcard-head">
+                      <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Store size={16} color="var(--accent-primary)" />
+                        Store Price Comparison
+                      </strong>
+                      {productData.priceRange && (
+                        <span className="pill pill-accent">Range: {productData.priceRange}</span>
+                      )}
+                    </div>
+
+                    {productData.storeOffers.length > 0 ? (
+                      <div className="offer-list">
+                        {productData.storeOffers.map((offer, idx) => (
+                          <div key={`${offer.merchant}-${idx}`} className="offer-row">
+                            <div style={{ minWidth: 0 }}>
+                              <strong>{offer.merchant}</strong>
+                              {(offer.availability || offer.condition) && (
+                                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                                  {[offer.condition, offer.availability].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                            <span className="pill">{offer.price || 'Check store'}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p style={{ margin: '6px 0 0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                        No individual merchant listings were returned for this barcode yet.
+                      </p>
+                    )}
+
+                    {productData.retailStores.length > 0 && (
+                      <p style={{ margin: '8px 0 0', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
+                        <strong>Reported Stores:</strong> {productData.retailStores.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {productData.ingredientBreakdown.length > 0 && (
                   <div>
                     <strong style={{ display: 'block', marginBottom: 6 }}>
-                      Ingredients &amp; What Each Does ({productLookup.data.ingredientBreakdown.length}):
+                      Ingredients &amp; What Each Does ({productData.ingredientBreakdown.length}):
                     </strong>
                     <div className="detail-grid" style={{ margin: 0 }}>
-                      {productLookup.data.ingredientBreakdown.map((item) => (
+                      {productData.ingredientBreakdown.map((item) => (
                         <div
                           key={`${item.name}-${item.percentage ?? ''}`}
                           className="detail-row"
-                          style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-hairline)' }}
+                          style={{
+                            background: 'var(--bg-panel)',
+                            border: '1px solid var(--border-hairline)',
+                          }}
                         >
                           <strong>
                             {item.name}
@@ -325,22 +442,39 @@ export function ResultSheet({
             </div>
           )}
 
-          {productLookup.status === 'loaded' && !productLookup.data?.found && (
+          {productLookup.status === 'loaded' && !productData?.found && (
             <div className="product-card" style={{ margin: 0 }}>
-              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-                No match found in Open Food / Beauty / Products Facts for barcode{' '}
-                <code>{parsed.product.code}</code>. Use <strong>Compare Prices Online</strong> below
-                to look it up directly across stores.
+              <div className="chip-row" style={{ marginBottom: 8 }}>
+                {productData?.gs1Origin && (
+                  <span className="pill pill-accent">Made / Registered in: {productData.gs1Origin}</span>
+                )}
+              </div>
+              <p style={{ margin: '0 0 12px', color: 'var(--text-primary)' }}>
+                We couldn&apos;t find barcode <code>{parsed.product.code}</code> automatically.
+                Take a photo of the front or back label and MumScan will read the ingredients for
+                you.
               </p>
+              {onOpenLens && (
+                <button type="button" className="btn btn-primary" onClick={onOpenLens}>
+                  <Camera size={18} />
+                  Take Photo of Label
+                </button>
+              )}
             </div>
           )}
 
           {productLookup.status === 'error' && (
             <div className="product-card" style={{ margin: 0 }}>
-              <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-                Could not load live product info right now (offline or busy). You can still copy
-                or search barcode <code>{parsed.product.code}</code> online below.
+              <p style={{ margin: '0 0 10px', color: 'var(--text-muted)' }}>
+                We couldn&apos;t load product details right now. Please check your connection, or
+                take a photo of the label instead.
               </p>
+              {onOpenLens && (
+                <button type="button" className="btn btn-secondary" onClick={onOpenLens}>
+                  <Camera size={18} />
+                  Take Photo of Label
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -421,9 +555,7 @@ export function ResultSheet({
 
       {translatedText && (
         <div className="product-card" style={{ marginTop: 8 }}>
-          <strong>
-            Translated ({getLanguageDisplayName(appLanguage)}):
-          </strong>
+          <strong>Translated ({getLanguageDisplayName(appLanguage)}):</strong>
           <div style={{ marginTop: 6 }}>{translatedText}</div>
         </div>
       )}
@@ -439,9 +571,10 @@ export function ResultSheet({
             <Languages size={18} />
             {isTranslating
               ? 'Translating...'
-              : `Auto-Translate (${detectedLang === 'unknown' ? 'Auto' : getLanguageDisplayName(detectedLang)} → ${getLanguageDisplayName(appLanguage)})`}
+              : `Translate (${detectedLang === 'unknown' ? 'Auto' : getLanguageDisplayName(detectedLang)} to ${getLanguageDisplayName(appLanguage)})`}
           </button>
         )}
+
         {parsed.kind === 'url' && safety?.level !== 'danger' && (
           <button
             type="button"
@@ -496,9 +629,7 @@ export function ResultSheet({
             type="button"
             className="btn btn-primary"
             onClick={() =>
-              void handleOpen(
-                parsed.email?.to ? `mailto:${parsed.email.to}` : record.rawValue,
-              )
+              void handleOpen(parsed.email?.to ? `mailto:${parsed.email.to}` : record.rawValue)
             }
           >
             <Mail size={18} />
@@ -526,26 +657,6 @@ export function ResultSheet({
             <MapPin size={18} />
             Open in Maps
           </button>
-        )}
-
-        {parsed.product && (
-          <>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleOpen(parsed.product!.lookupUrls.googleShopping)}
-            >
-              <ShoppingBag size={18} />
-              Compare Prices Online
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => void handleOpen(parsed.product!.lookupUrls.openFoodFacts)}
-            >
-              Open Food Facts Page
-            </button>
-          </>
         )}
 
         {parsed.contact?.phone && (

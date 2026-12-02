@@ -1,3 +1,4 @@
+import { idbGetKv, idbSetKv } from './idbCache';
 import type { AppLanguage, FontPreset, ScanRecord, TextSizePreference } from '../types/scan';
 
 const HISTORY_STORAGE_KEY = 'mum_code_scanner_history_v1';
@@ -5,7 +6,8 @@ const TEXT_SIZE_STORAGE_KEY = 'mum_code_scanner_text_size_v1';
 const FONT_PRESET_STORAGE_KEY = 'mum_code_scanner_font_preset_v1';
 const APP_LANGUAGE_STORAGE_KEY = 'mumscan_language_v1';
 const ONBOARDING_DONE_KEY = 'mumscan_onboarding_done_v1';
-const MAX_HISTORY_RECORDS = 500;
+const MAX_HISTORY_RECORDS = 5000;
+const LOCAL_MIRROR_LIMIT = 150;
 
 const VALID_APP_LANGUAGES = new Set<AppLanguage>(['en', 'es', 'ja', 'zh', 'fr', 'pt', 'ar']);
 
@@ -37,15 +39,25 @@ export function loadScanHistory(): ScanRecord[] {
   }
 }
 
+export async function loadScanHistoryAsync(): Promise<ScanRecord[]> {
+  const fromIdb = await idbGetKv<ScanRecord[]>('history');
+  if (Array.isArray(fromIdb) && fromIdb.length > 0) {
+    return fromIdb.slice(0, MAX_HISTORY_RECORDS);
+  }
+  return loadScanHistory();
+}
+
 export function saveScanHistory(records: ScanRecord[]): void {
+  const capped = records.slice(0, MAX_HISTORY_RECORDS);
+  void idbSetKv('history', capped);
+
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
   try {
-    const capped = records.slice(0, MAX_HISTORY_RECORDS);
-    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(capped));
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(capped.slice(0, LOCAL_MIRROR_LIMIT)));
   } catch {
-    // Ignore storage quota errors gracefully
+    // Ignore localStorage 5MB quota limits; full history stays in IndexedDB
   }
 }
 

@@ -1,14 +1,42 @@
+import { idbGetProduct, idbSetProduct } from './idbCache';
+
 export interface IngredientInsight {
   name: string;
   percentage?: string;
   role: string;
 }
 
+export interface NutritionFacts {
+  servingSize?: string;
+  energyKcal?: number;
+  fat?: number;
+  saturatedFat?: number;
+  carbs?: number;
+  sugars?: number;
+  fiber?: number;
+  protein?: number;
+  salt?: number;
+  sodium?: number;
+  ecoscoreGrade?: string;
+}
+
+export interface StoreOffer {
+  merchant: string;
+  price?: string;
+  currency?: string;
+  condition?: string;
+  availability?: string;
+  title?: string;
+}
+
 export type ProductSourceName =
   | 'Open Food Facts'
   | 'Open Beauty Facts'
   | 'Open Products Facts'
+  | 'Open Pet Food Facts'
   | 'UPC Global Catalog'
+  | 'OpenFDA OTC Registry'
+  | 'Open Library'
   | 'Multi-Source Catalog';
 
 export interface OpenFoodFactsProduct {
@@ -17,16 +45,23 @@ export interface OpenFoodFactsProduct {
   fromCache?: boolean;
   sourceName?: ProductSourceName;
   classification: string;
+  gs1Origin?: string;
   isAlcoholic: boolean;
   alcoholAbv?: string;
   name?: string;
   brand?: string;
   quantity?: string;
   description?: string;
+  usageSummary?: string;
+  safetyWarnings?: string;
   priceRange?: string;
   imageUrl?: string;
   nutriscoreGrade?: string;
   novaGroup?: number;
+  additivesCount?: number;
+  nutritionFacts?: NutritionFacts;
+  storeOffers: StoreOffer[];
+  retailStores: string[];
   highlights: string[];
   ingredientsRaw?: string;
   ingredientBreakdown: IngredientInsight[];
@@ -38,17 +73,32 @@ export interface RawProductFields {
   product_name?: string;
   brands?: string;
   quantity?: string;
+  serving_size?: string;
   image_front_small_url?: string;
+  image_front_url?: string;
   nutriscore_grade?: string;
+  ecoscore_grade?: string;
   nova_group?: number;
   ingredients_text?: string;
   allergens_tags?: string[];
+  additives_tags?: string[];
   categories_tags?: string[];
   labels_tags?: string[];
-  nutriments?: {
+  stores?: string;
+  nutriments?: Record<string, unknown> & {
     alcohol?: number;
     alcohol_100g?: number;
   };
+}
+
+export interface RawUpcOffer {
+  merchant?: string;
+  title?: string;
+  price?: number | string;
+  currency?: string;
+  condition?: string;
+  availability?: string;
+  domain?: string;
 }
 
 export interface RawUpcItem {
@@ -62,6 +112,31 @@ export interface RawUpcItem {
   images?: string[];
   lowest_recorded_price?: number;
   highest_recorded_price?: number;
+  offers?: RawUpcOffer[];
+}
+
+export interface RawFdaDrug {
+  upc?: string;
+  brandName?: string;
+  genericName?: string;
+  manufacturer?: string;
+  productType?: string;
+  route?: string;
+  purpose?: string;
+  activeIngredients?: string;
+  inactiveIngredients?: string;
+  indications?: string;
+  warnings?: string;
+}
+
+export interface RawBookItem {
+  title?: string;
+  authors?: string[];
+  publishers?: string[];
+  publishDate?: string;
+  numberOfPages?: number;
+  subjects?: string[];
+  coverUrl?: string;
 }
 
 interface RawOpenProductResponse {
@@ -75,9 +150,30 @@ interface RawOpenSearchResponse {
 
 interface ServerlessProductApiPayload {
   code: string;
-  openFactsSource: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts' | null;
+  openFactsSource:
+    | 'Open Food Facts'
+    | 'Open Beauty Facts'
+    | 'Open Products Facts'
+    | 'Open Pet Food Facts'
+    | null;
   openFactsProduct: RawProductFields | null;
   upcItem: RawUpcItem | null;
+  fdaDrug?: RawFdaDrug | null;
+  bookItem?: RawBookItem | null;
+}
+
+interface ServerlessSearchApiPayload {
+  query: string;
+  openFactsItems?: Array<{
+    sourceName:
+      | 'Open Food Facts'
+      | 'Open Beauty Facts'
+      | 'Open Products Facts'
+      | 'Open Pet Food Facts';
+    product: RawProductFields;
+  }>;
+  upcItems?: RawUpcItem[];
+  fdaItems?: RawFdaDrug[];
 }
 
 const PRODUCT_CACHE_KEY = 'mumscan_product_cache_v2';
@@ -88,13 +184,18 @@ const PRODUCT_FIELDS = [
   'product_name',
   'brands',
   'quantity',
+  'serving_size',
   'image_front_small_url',
+  'image_front_url',
   'nutriscore_grade',
+  'ecoscore_grade',
   'nova_group',
   'ingredients_text',
   'allergens_tags',
+  'additives_tags',
   'categories_tags',
   'labels_tags',
+  'stores',
   'nutriments',
 ].join(',');
 
@@ -103,6 +204,16 @@ const INGREDIENT_FUNCTION_RULES: Array<{ pattern: RegExp; role: string }> = [
   { pattern: /\b(sugar|cane sugar|sucrose|fructose|glucose|dextrose|honey|maple|agave|corn syrup|maltose)\b/i, role: 'Sweetener & quick energy source' },
   { pattern: /\b(stevia|sucralose|aspartame|acesulfame|erythritol|xylitol|sorbitol|monk fruit)\b/i, role: 'Low-calorie sugar substitute (sweetener)' },
   { pattern: /\b(salt|sea salt|sodium chloride)\b/i, role: 'Flavor enhancer & natural preservative' },
+  { pattern: /\b(menthol|camphor|eucalyptus|thymol|peppermint)\b/i, role: 'Cooling soothing agent (relieves itching & minor irritation)' },
+  { pattern: /\b(talc|talcum|cornstarch|zea mays|kaolin|bentonite|magnesium carbonate|hydrated silica|silica)\b/i, role: 'Moisture-absorbing smooth powder base' },
+  { pattern: /\b(zinc oxide|calamine|allantoin|bisabolol)\b/i, role: 'Skin protectant & calming barrier' },
+  { pattern: /\b(boric acid|chlorhexidine|triclosan|benzalkonium|salicylic acid|chloroxylenol|sulfur)\b/i, role: 'Mild antiseptic / antibacterial skin agent' },
+  { pattern: /\b(petrolatum|petroleum jelly|mineral oil|paraffin|lanolin|beeswax)\b/i, role: 'Protective moisture-sealing balm base' },
+  { pattern: /\b(paracetamol|acetaminophen|ibuprofen|aspirin|diphenhydramine|hydrocortisone)\b/i, role: 'Active pharmaceutical relief ingredient' },
+  { pattern: /\b(titanium dioxide|iron oxide|mica)\b/i, role: 'Mineral pigment & opacifier' },
+  { pattern: /\b(sodium fluoride|stannous fluoride)\b/i, role: 'Enamel-strengthening cavity protectant' },
+  { pattern: /\b(sodium hypochlorite|bleach|hydrogen peroxide|ammonia|isopropanol|isopropyl alcohol)\b/i, role: 'Disinfectant & stain-removing cleaning agent' },
+  { pattern: /\b(cetyl alcohol|cetearyl alcohol|stearyl alcohol|behenyl alcohol)\b/i, role: 'Fatty skin-softening cream stabilizer' },
   { pattern: /\b(shea butter|aloe|panthenol|niacinamide|hyaluronic|ceramide|dimethicone)\b/i, role: 'Skin conditioning, soothing & hydration' },
   { pattern: /\b(milk|skim milk|whole milk|cream|butter|whey|casein|lactose)\b/i, role: 'Dairy base, creaminess & protein' },
   { pattern: /\b(flour|wheat|oats|rice|barley|malt|malted barley|cornmeal|rye)\b/i, role: 'Grain base, structure & carbohydrates' },
@@ -110,7 +221,7 @@ const INGREDIENT_FUNCTION_RULES: Array<{ pattern: RegExp; role: string }> = [
   { pattern: /\b(yeast)\b/i, role: 'Fermentation agent (rising or alcohol brewing)' },
   { pattern: /\b(alcohol denat|alcohol|ethanol|spirit|whiskey|whisky|vodka|rum|gin|wine|brandy|tequila)\b/i, role: 'Alcohol solvent / fermented or distilled spirit' },
   { pattern: /\b(parfum|fragrance|limonene|linalool|citronellol|geraniol|coumarin|eugenol|essential oil)\b/i, role: 'Fragrance & aromatic scent note' },
-  { pattern: /\b(sodium laureth sulfate|sodium lauryl sulfate|cocamidopropyl betaine|sodium cocoate|sodium palmate|glycerin|glycerol)\b/i, role: 'Cleansing surfactant or skin moisturizer' },
+  { pattern: /\b(sodium laureth sulfate|sodium lauryl sulfate|cocamidopropyl betaine|sodium cocoate|sodium palmate|sodium lauroyl isethionate|glycerin|glycerol)\b/i, role: 'Cleansing surfactant or skin moisturizer' },
   { pattern: /\b(cocoa|chocolate|cacao)\b/i, role: 'Rich cocoa flavor & natural antioxidants' },
   { pattern: /\b(hazelnut|almond|peanut|walnut|cashew|pecan|nut)\b/i, role: 'Nut flavor, healthy fats & plant protein' },
   { pattern: /\b(palm oil|sunflower oil|olive oil|canola|rapeseed|soybean oil|coconut oil|vegetable oil|fat)\b/i, role: 'Cooking fat, smooth texture & richness' },
@@ -127,6 +238,66 @@ const INGREDIENT_FUNCTION_RULES: Array<{ pattern: RegExp; role: string }> = [
   { pattern: /\b(carbon dioxide|co2)\b/i, role: 'Carbonation (creates fizzy bubbles)' },
 ];
 
+export function decodeGs1CountryPrefix(barcode: string): string | undefined {
+  const digits = barcode.trim();
+  if (!/^\d{8,14}$/.test(digits)) return undefined;
+  const ean13 = digits.length === 12 ? `0${digits}` : digits.length === 14 ? digits.slice(1) : digits;
+  const prefix = Number.parseInt(ean13.slice(0, 3), 10);
+  if (!Number.isFinite(prefix)) return undefined;
+
+  if (prefix >= 0 && prefix <= 139) return 'United States & Canada';
+  if (prefix >= 300 && prefix <= 379) return 'France & Monaco';
+  if (prefix === 380) return 'Bulgaria';
+  if (prefix >= 400 && prefix <= 440) return 'Germany';
+  if ((prefix >= 450 && prefix <= 459) || (prefix >= 490 && prefix <= 499)) return 'Japan';
+  if (prefix >= 460 && prefix <= 469) return 'Russia';
+  if (prefix === 471) return 'Taiwan';
+  if (prefix === 489) return 'Hong Kong';
+  if (prefix >= 500 && prefix <= 509) return 'United Kingdom';
+  if (prefix === 520 || prefix === 521) return 'Greece';
+  if (prefix === 539) return 'Ireland';
+  if (prefix >= 540 && prefix <= 549) return 'Belgium & Luxembourg';
+  if (prefix === 560) return 'Portugal';
+  if (prefix >= 570 && prefix <= 579) return 'Denmark';
+  if (prefix === 590) return 'Poland';
+  if (prefix === 600 || prefix === 601) return 'South Africa';
+  if (prefix === 603) return 'Ghana';
+  if (prefix === 608) return 'Bahrain';
+  if (prefix === 611) return 'Morocco';
+  if (prefix === 613) return 'Algeria';
+  if (prefix === 615) return 'Nigeria';
+  if (prefix === 616) return 'Kenya';
+  if (prefix === 619) return 'Tunisia';
+  if (prefix === 622) return 'Egypt';
+  if (prefix === 628) return 'Saudi Arabia';
+  if (prefix === 629) return 'United Arab Emirates';
+  if (prefix >= 640 && prefix <= 649) return 'Finland';
+  if (prefix >= 690 && prefix <= 699) return 'China';
+  if (prefix >= 700 && prefix <= 709) return 'Norway';
+  if (prefix === 729) return 'Israel';
+  if (prefix >= 730 && prefix <= 739) return 'Sweden';
+  if (prefix === 750) return 'Mexico';
+  if (prefix >= 760 && prefix <= 769) return 'Switzerland';
+  if (prefix === 779) return 'Argentina';
+  if (prefix === 789 || prefix === 790) return 'Brazil';
+  if (prefix >= 800 && prefix <= 839) return 'Italy';
+  if (prefix >= 840 && prefix <= 849) return 'Spain';
+  if (prefix === 868 || prefix === 869) return 'Turkey';
+  if (prefix >= 870 && prefix <= 879) return 'Netherlands';
+  if (prefix === 880) return 'South Korea';
+  if (prefix === 885) return 'Thailand';
+  if (prefix === 888) return 'Singapore';
+  if (prefix === 890) return 'India';
+  if (prefix === 893) return 'Vietnam';
+  if (prefix === 899) return 'Indonesia';
+  if (prefix >= 900 && prefix <= 919) return 'Austria';
+  if (prefix >= 930 && prefix <= 939) return 'Australia';
+  if (prefix >= 940 && prefix <= 949) return 'New Zealand';
+  if (prefix === 955) return 'Malaysia';
+  if (prefix === 978 || prefix === 979) return 'Book (ISBN)';
+  return undefined;
+}
+
 function readPersistentCache(): Record<string, OpenFoodFactsProduct> {
   if (typeof window === 'undefined' || !window.localStorage) return {};
   try {
@@ -139,14 +310,19 @@ function readPersistentCache(): Record<string, OpenFoodFactsProduct> {
 
 function writePersistentCache(code: string, product: OpenFoodFactsProduct): void {
   MEMORY_CACHE.set(code, product);
-  if (!product.found || typeof window === 'undefined' || !window.localStorage) return;
+  if (!product.found) return;
+
+  const normalized: OpenFoodFactsProduct = { ...product, fromCache: true };
+  void idbSetProduct(code, normalized);
+
+  if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const current = readPersistentCache();
-    current[code] = { ...product, fromCache: true };
-    const entries = Object.entries(current).slice(-300);
+    current[code] = normalized;
+    const entries = Object.entries(current).slice(-120);
     window.localStorage.setItem(PRODUCT_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
-    // Ignore quota errors
+    // Ignore localStorage 5MB cap; IndexedDB keeps up to 50,000 products
   }
 }
 
@@ -208,7 +384,7 @@ export function parseIngredientsWithFunctions(ingredientsText?: string): Ingredi
     .trim();
 
   return splitTopLevelIngredients(cleanText)
-    .slice(0, 30)
+    .slice(0, 35)
     .map((entry) => {
       const pctMatch = entry.match(/(\d+(?:[.,]\d+)?\s*%)/);
       const cleanName = entry
@@ -224,6 +400,86 @@ export function parseIngredientsWithFunctions(ingredientsText?: string): Ingredi
     });
 }
 
+function readNum(obj: Record<string, unknown> | undefined, ...keys: string[]): number | undefined {
+  if (!obj) return undefined;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return Math.round(val * 100) / 100;
+    }
+  }
+  return undefined;
+}
+
+function cleanGrade(raw?: string): string | undefined {
+  const upper = raw?.trim().toUpperCase();
+  return upper && /^[A-E]$/.test(upper) ? upper : undefined;
+}
+
+function extractNutritionFacts(p: RawProductFields): NutritionFacts | undefined {
+  const n = p.nutriments;
+  const ecoscoreGrade = cleanGrade(p.ecoscore_grade);
+  const servingSize = p.serving_size?.trim() || undefined;
+
+  const facts: NutritionFacts = {
+    servingSize,
+    energyKcal: readNum(n, 'energy-kcal_100g', 'energy-kcal'),
+    fat: readNum(n, 'fat_100g', 'fat'),
+    saturatedFat: readNum(n, 'saturated-fat_100g', 'saturated-fat'),
+    carbs: readNum(n, 'carbohydrates_100g', 'carbohydrates'),
+    sugars: readNum(n, 'sugars_100g', 'sugars'),
+    fiber: readNum(n, 'fiber_100g', 'fiber'),
+    protein: readNum(n, 'proteins_100g', 'proteins'),
+    salt: readNum(n, 'salt_100g', 'salt'),
+    sodium: readNum(n, 'sodium_100g', 'sodium'),
+    ecoscoreGrade,
+  };
+
+  const hasAny = Object.values(facts).some((v) => v !== undefined);
+  return hasAny ? facts : undefined;
+}
+
+function extractStoreOffers(offers?: RawUpcOffer[]): StoreOffer[] {
+  if (!Array.isArray(offers) || offers.length === 0) return [];
+  const seen = new Set<string>();
+  const cleaned: StoreOffer[] = [];
+
+  for (const offer of offers) {
+    const merchant = offer.merchant?.trim();
+    if (!merchant) continue;
+
+    let priceStr: string | undefined;
+    if (typeof offer.price === 'number' && offer.price > 0) {
+      const symbol = offer.currency && offer.currency !== 'USD' ? `${offer.currency} ` : '$';
+      priceStr = `${symbol}${offer.price.toFixed(2)}`;
+    } else if (typeof offer.price === 'string' && offer.price.trim()) {
+      priceStr = offer.price.trim();
+    }
+
+    const dedupe = `${merchant.toLowerCase()}-${priceStr ?? ''}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+
+    cleaned.push({
+      merchant,
+      price: priceStr,
+      currency: offer.currency?.trim() || undefined,
+      condition: offer.condition?.trim() || undefined,
+      availability: offer.availability?.trim() || undefined,
+      title: offer.title?.trim() || undefined,
+    });
+    if (cleaned.length >= 8) break;
+  }
+
+  return cleaned;
+}
+
+function isMultipackResellerTitle(title: string): boolean {
+  return /\b(packs?\s+of|\d+\s*x\s*\d+|case\s+of|lot\s+of|bundle\s+of|bulk\s+pack|carton\s+of)\b/i.test(
+    title,
+  );
+}
+
 function classifyProduct(
   categories: string[],
   sourceName: ProductSourceName,
@@ -232,11 +488,29 @@ function classifyProduct(
 ): { classification: string; isAlcoholic: boolean } {
   const joined = `${categories.join(' ')} ${extraContext}`.toLowerCase();
 
+  if (
+    sourceName === 'OpenFDA OTC Registry' ||
+    /\b(dusting powder|talcum|prickly heat|medicated|ointment|balm|antiseptic|pain relief|lozenge|tablet|capsule|syrup|topical|otc drug)\b/.test(
+      joined,
+    )
+  ) {
+    return { classification: 'Medicated & Pharmacy Care', isAlcoholic: false };
+  }
+  if (sourceName === 'Open Library') {
+    return { classification: 'Book & Media', isAlcoholic: false };
+  }
+  if (sourceName === 'Open Pet Food Facts') {
+    return { classification: 'Pet Care & Food', isAlcoholic: false };
+  }
   if (/\b(perfumes?|fragrances?|eau de parfum|eau de toilette|colognes?)\b/.test(joined)) {
     return { classification: 'Perfume & Fragrance', isAlcoholic: false };
   }
-  if (/\b(soaps?|body wash|shower gels?|cleansers?|hand wash|shampoos?)\b/.test(joined)) {
-    return { classification: 'Soap & Cleanser', isAlcoholic: false };
+  if (
+    /\b(soaps?|body wash|shower gels?|cleansers?|hand wash|shampoos?|lotions?|creams?|moisturizers?|deodorants?|toothpaste|mouthwash|sanitizer)\b/.test(
+      joined,
+    )
+  ) {
+    return { classification: 'Personal Care & Cleanser', isAlcoholic: false };
   }
   if (sourceName === 'Open Beauty Facts') {
     return { classification: 'Beauty & Personal Care', isAlcoholic: false };
@@ -297,20 +571,31 @@ function parseRawProductFields(
     highlights.push(`Category: ${categories.at(-1)}`);
   }
 
+  const retailStores = (p.stores ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
   return {
     code: barcode,
     found: true,
     fromCache: false,
     sourceName,
     classification,
+    gs1Origin: decodeGs1CountryPrefix(barcode),
     isAlcoholic,
     alcoholAbv: typeof alcoholVal === 'number' && alcoholVal > 0 ? `${alcoholVal}%` : undefined,
     name: p.product_name?.trim() || undefined,
     brand: p.brands?.trim() || undefined,
     quantity: p.quantity?.trim() || undefined,
-    imageUrl: p.image_front_small_url?.trim() || undefined,
-    nutriscoreGrade: p.nutriscore_grade?.trim().toUpperCase() || undefined,
+    imageUrl: p.image_front_small_url?.trim() || p.image_front_url?.trim() || undefined,
+    nutriscoreGrade: cleanGrade(p.nutriscore_grade),
     novaGroup: p.nova_group,
+    additivesCount: Array.isArray(p.additives_tags) ? p.additives_tags.length : undefined,
+    nutritionFacts: extractNutritionFacts(p),
+    storeOffers: [],
+    retailStores,
     highlights,
     ingredientsRaw: p.ingredients_text?.trim() || undefined,
     ingredientBreakdown: parseIngredientsWithFunctions(p.ingredients_text),
@@ -330,21 +615,32 @@ function formatPriceRange(low?: number, high?: number): string | undefined {
 }
 
 /**
- * Merges Open Facts data with UPCitemdb global retail metadata so sparse bottles
- * (such as liquors, fragrances, or retail goods) show complete titles, descriptions, photos, and price guides.
+ * Merges Open Facts, UPCitemdb, OpenFDA, and Open Library metadata into one clean product view.
  */
 export function mergeExternalProductSources(
   barcode: string,
   openFactsProduct: RawProductFields | null,
-  openFactsSource: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts' | null,
+  openFactsSource:
+    | 'Open Food Facts'
+    | 'Open Beauty Facts'
+    | 'Open Products Facts'
+    | 'Open Pet Food Facts'
+    | null,
   upcItem: RawUpcItem | null,
+  fdaDrug?: RawFdaDrug | null,
+  bookItem?: RawBookItem | null,
 ): OpenFoodFactsProduct {
-  if (!openFactsProduct && !upcItem) {
+  const gs1Origin = decodeGs1CountryPrefix(barcode);
+
+  if (!openFactsProduct && !upcItem && !fdaDrug && !bookItem) {
     return {
       code: barcode,
       found: false,
       classification: 'Unlisted Product',
+      gs1Origin,
       isAlcoholic: false,
+      storeOffers: [],
+      retailStores: [],
       highlights: [],
       ingredientBreakdown: [],
       allergens: [],
@@ -356,37 +652,95 @@ export function mergeExternalProductSources(
     : null;
 
   const upcCategories = upcItem?.category ? [upcItem.category] : [];
-  const upcClassification = classifyProduct(
+  const primaryClassificationSource: ProductSourceName = fdaDrug
+    ? 'OpenFDA OTC Registry'
+    : bookItem
+      ? 'Open Library'
+      : base?.sourceName ?? 'UPC Global Catalog';
+
+  const secondaryClassification = classifyProduct(
     upcCategories,
-    base?.sourceName ?? 'UPC Global Catalog',
+    primaryClassificationSource,
     undefined,
-    `${upcItem?.title ?? ''} ${upcItem?.description ?? ''}`,
+    `${upcItem?.title ?? ''} ${upcItem?.description ?? ''} ${fdaDrug?.genericName ?? ''} ${fdaDrug?.purpose ?? ''}`,
   );
 
-  const isAlcoholic = Boolean(base?.isAlcoholic || upcClassification.isAlcoholic);
-  const classification = base?.classification && base.classification !== 'Food & Grocery Product'
-    ? base.classification
-    : upcClassification.classification;
+  const isAlcoholic = Boolean(base?.isAlcoholic || secondaryClassification.isAlcoholic);
+  const classification =
+    fdaDrug || bookItem
+      ? secondaryClassification.classification
+      : base?.classification && base.classification !== 'Food & Grocery Product'
+        ? base.classification
+        : secondaryClassification.classification;
 
   const upcTitle = upcItem?.title?.trim();
   const baseName = base?.name;
-  const mergedName =
-    upcTitle && (!baseName || upcTitle.length > baseName.length) ? upcTitle : baseName || upcTitle;
+  const fdaName = fdaDrug?.brandName || fdaDrug?.genericName;
+  const bookName = bookItem?.title;
+
+  let mergedName = baseName || bookName || fdaName || upcTitle;
+  if (
+    baseName &&
+    upcTitle &&
+    upcTitle.length > baseName.length &&
+    !isMultipackResellerTitle(upcTitle)
+  ) {
+    mergedName = upcTitle;
+  }
+
+  const fdaIngredientsRaw = [fdaDrug?.activeIngredients, fdaDrug?.inactiveIngredients]
+    .filter(Boolean)
+    .join(', ');
+  const ingredientsRaw = base?.ingredientsRaw || fdaIngredientsRaw || undefined;
+  const ingredientBreakdown =
+    base?.ingredientBreakdown && base.ingredientBreakdown.length > 0
+      ? base.ingredientBreakdown
+      : parseIngredientsWithFunctions(fdaIngredientsRaw);
 
   const highlights = [...(base?.highlights ?? [])];
   if (isAlcoholic && !highlights.some((h) => /alcohol/i.test(h))) {
     highlights.unshift('Contains Alcohol (verify ABV on bottle label)');
   }
+  if (fdaDrug?.route) {
+    highlights.push(`Route: ${fdaDrug.route}`);
+  }
+  if (fdaDrug?.purpose) {
+    highlights.push(fdaDrug.purpose.slice(0, 90));
+  }
+  if (bookItem?.numberOfPages) {
+    highlights.push(`${bookItem.numberOfPages} pages`);
+  }
+  if (bookItem?.publishDate) {
+    highlights.push(`Published ${bookItem.publishDate}`);
+  }
   if (upcItem?.category) {
     const cleanCat = upcItem.category.trim();
     if (cleanCat && !highlights.some((h) => h.toLowerCase().includes(cleanCat.toLowerCase()))) {
-      highlights.push(`Retail Category: ${cleanCat}`);
+      highlights.push(`Category: ${cleanCat}`);
     }
   }
 
+  const storeOffers = extractStoreOffers(upcItem?.offers);
   const priceRange = formatPriceRange(upcItem?.lowest_recorded_price, upcItem?.highest_recorded_price);
+
+  const activeSources = [
+    base?.sourceName,
+    upcItem ? 'UPC Global Catalog' : null,
+    fdaDrug ? 'OpenFDA OTC Registry' : null,
+    bookItem ? 'Open Library' : null,
+  ].filter((s): s is ProductSourceName => Boolean(s));
+
   const sourceName: ProductSourceName =
-    base && upcItem ? 'Multi-Source Catalog' : base?.sourceName ?? 'UPC Global Catalog';
+    activeSources.length > 1 ? 'Multi-Source Catalog' : activeSources[0] ?? 'UPC Global Catalog';
+
+  const description =
+    upcItem?.description?.trim() ||
+    bookItem?.subjects?.slice(0, 4).join(' · ') ||
+    fdaDrug?.purpose?.trim() ||
+    undefined;
+
+  const usageSummary = fdaDrug?.indications?.trim() || undefined;
+  const safetyWarnings = fdaDrug?.warnings?.trim() || undefined;
 
   return {
     code: barcode,
@@ -394,19 +748,31 @@ export function mergeExternalProductSources(
     fromCache: false,
     sourceName,
     classification,
+    gs1Origin,
     isAlcoholic,
     alcoholAbv: base?.alcoholAbv,
     name: mergedName,
-    brand: base?.brand || upcItem?.brand?.trim() || undefined,
+    brand:
+      base?.brand ||
+      upcItem?.brand?.trim() ||
+      fdaDrug?.manufacturer?.trim() ||
+      bookItem?.authors?.join(', ') ||
+      undefined,
     quantity: base?.quantity || upcItem?.size?.trim() || undefined,
-    description: upcItem?.description?.trim() || undefined,
+    description,
+    usageSummary,
+    safetyWarnings,
     priceRange,
-    imageUrl: base?.imageUrl || upcItem?.images?.[0]?.trim() || undefined,
+    imageUrl: base?.imageUrl || bookItem?.coverUrl || upcItem?.images?.[0]?.trim() || undefined,
     nutriscoreGrade: base?.nutriscoreGrade,
     novaGroup: base?.novaGroup,
+    additivesCount: base?.additivesCount,
+    nutritionFacts: base?.nutritionFacts,
+    storeOffers,
+    retailStores: base?.retailStores ?? [],
     highlights: Array.from(new Set(highlights)).slice(0, 6),
-    ingredientsRaw: base?.ingredientsRaw,
-    ingredientBreakdown: base?.ingredientBreakdown ?? [],
+    ingredientsRaw,
+    ingredientBreakdown,
     allergens: base?.allergens ?? [],
   };
 }
@@ -421,7 +787,10 @@ export function parseOpenProductResponse(
       code: barcode,
       found: false,
       classification: 'Unlisted Product',
+      gs1Origin: decodeGs1CountryPrefix(barcode),
       isAlcoholic: false,
+      storeOffers: [],
+      retailStores: [],
       highlights: [],
       ingredientBreakdown: [],
       allergens: [],
@@ -432,40 +801,61 @@ export function parseOpenProductResponse(
 
 const WORLD_ENDPOINTS: Array<{
   origin: string;
-  sourceName: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts';
+  sourceName:
+    | 'Open Food Facts'
+    | 'Open Beauty Facts'
+    | 'Open Products Facts'
+    | 'Open Pet Food Facts';
 }> = [
   { origin: 'https://world.openfoodfacts.org', sourceName: 'Open Food Facts' },
   { origin: 'https://world.openbeautyfacts.org', sourceName: 'Open Beauty Facts' },
   { origin: 'https://world.openproductsfacts.org', sourceName: 'Open Products Facts' },
+  { origin: 'https://world.openpetfoodfacts.org', sourceName: 'Open Pet Food Facts' },
 ];
 
 /**
- * Cache-first worldwide barcode lookup: reads local cache v2 first, queries /api/product
- * (Open Facts + UPCitemdb merged) with browser-direct fallback for local dev.
+ * Cache-first worldwide barcode lookup: Memory -> IndexedDB -> localStorage -> /api/product -> Direct Open Facts.
  */
 export async function lookupProductByBarcode(
   barcode: string,
   signal?: AbortSignal,
 ): Promise<OpenFoodFactsProduct> {
   const cleanCode = barcode.trim();
+  const gs1Origin = decodeGs1CountryPrefix(cleanCode);
+
   if (!/^\d{8,14}$/.test(cleanCode)) {
     return {
       code: cleanCode,
       found: false,
       classification: 'Unlisted Product',
+      gs1Origin,
       isAlcoholic: false,
+      storeOffers: [],
+      retailStores: [],
       highlights: [],
       ingredientBreakdown: [],
       allergens: [],
     };
   }
 
-  const cached = getCachedProduct(cleanCode);
-  if (cached) {
-    return cached;
+  const cachedSync = getCachedProduct(cleanCode);
+  if (cachedSync) {
+    return cachedSync;
   }
 
-  // 1. Prefer server-side multi-source aggregator (/api/product on Vercel)
+  const cachedIdb = await idbGetProduct<OpenFoodFactsProduct>(cleanCode);
+  if (cachedIdb && cachedIdb.found) {
+    const hydrated: OpenFoodFactsProduct = {
+      ...cachedIdb,
+      fromCache: true,
+      storeOffers: cachedIdb.storeOffers ?? [],
+      retailStores: cachedIdb.retailStores ?? [],
+      gs1Origin: cachedIdb.gs1Origin ?? gs1Origin,
+    };
+    MEMORY_CACHE.set(cleanCode, hydrated);
+    return hydrated;
+  }
+
   if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
     try {
       const apiRes = await fetch(`/api/product?code=${encodeURIComponent(cleanCode)}`, {
@@ -480,6 +870,8 @@ export async function lookupProductByBarcode(
           payload.openFactsProduct,
           payload.openFactsSource,
           payload.upcItem,
+          payload.fdaDrug,
+          payload.bookItem,
         );
         if (merged.found) {
           writePersistentCache(cleanCode, merged);
@@ -487,11 +879,10 @@ export async function lookupProductByBarcode(
         }
       }
     } catch {
-      // Fall through cleanly to direct client Open Facts endpoints (e.g. Vite local dev)
+      // Fall through cleanly to direct client Open Facts endpoints (e.g., Vite local dev)
     }
   }
 
-  // 2. Direct Open Facts fallback (with 12/13-digit leading-zero variant support)
   const variants = cleanCode.length === 12 ? [`0${cleanCode}`, cleanCode] : [cleanCode];
   let sawNetworkSuccess = false;
 
@@ -527,7 +918,10 @@ export async function lookupProductByBarcode(
     code: cleanCode,
     found: false,
     classification: 'Unlisted Product',
+    gs1Origin,
     isAlcoholic: false,
+    storeOffers: [],
+    retailStores: [],
     highlights: [],
     ingredientBreakdown: [],
     allergens: [],
@@ -535,8 +929,7 @@ export async function lookupProductByBarcode(
 }
 
 /**
- * Searches worldwide Open Food, Open Beauty (perfumes/soaps/cosmetics), and Open Products catalogs
- * with zero region locking.
+ * Searches Open Food/Beauty/Products/Pet Facts, UPCitemdb, and OpenFDA across global registries.
  */
 export async function searchGlobalCatalog(
   query: string,
@@ -550,7 +943,54 @@ export async function searchGlobalCatalog(
     return exact.found ? [exact] : [];
   }
 
-  const requests = WORLD_ENDPOINTS.map(async (endpoint) => {
+  const merged: OpenFoodFactsProduct[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (item: OpenFoodFactsProduct) => {
+    const key = `${item.code}-${item.name ?? ''}`.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (/^\d{8,14}$/.test(item.code)) {
+      writePersistentCache(item.code, item);
+    }
+    merged.push(item);
+  };
+
+  if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
+    try {
+      const apiRes = await fetch(`/api/search?q=${encodeURIComponent(clean)}`, {
+        signal,
+        headers: { Accept: 'application/json' },
+      });
+      const contentType = apiRes.headers.get('content-type') || '';
+      if (apiRes.ok && contentType.includes('application/json')) {
+        const payload = (await apiRes.json()) as ServerlessSearchApiPayload;
+
+        for (const item of payload.upcItems ?? []) {
+          const code = item.ean || item.upc || `upc-${Math.random().toString(36).slice(2, 8)}`;
+          pushUnique(mergeExternalProductSources(code, null, null, item));
+        }
+
+        for (const entry of payload.openFactsItems ?? []) {
+          const code = entry.product.code || `of-${Math.random().toString(36).slice(2, 8)}`;
+          pushUnique(parseRawProductFields(code, entry.product, entry.sourceName));
+        }
+
+        for (const drug of payload.fdaItems ?? []) {
+          const code = drug.upc || `fda-${Math.random().toString(36).slice(2, 8)}`;
+          pushUnique(mergeExternalProductSources(code, null, null, null, drug));
+        }
+
+        if (merged.length > 0) {
+          return merged.slice(0, 24);
+        }
+      }
+    } catch {
+      // Fall through cleanly to direct client searches
+    }
+  }
+
+  const openFactsRequests = WORLD_ENDPOINTS.map(async (endpoint) => {
     try {
       const url = `${endpoint.origin}/cgi/search.pl?search_terms=${encodeURIComponent(clean)}&search_simple=1&action=process&json=1&page_size=6&fields=${PRODUCT_FIELDS}`;
       const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
@@ -560,29 +1000,57 @@ export async function searchGlobalCatalog(
         .filter((item) => Boolean(item.product_name || item.brands))
         .map((item) => {
           const code = item.code || `item-${Math.random().toString(36).slice(2, 8)}`;
-          const parsed = parseRawProductFields(code, item, endpoint.sourceName);
-          if (/^\d{8,14}$/.test(code)) {
-            writePersistentCache(code, parsed);
-          }
-          return parsed;
+          return parseRawProductFields(code, item, endpoint.sourceName);
         });
     } catch {
       return [];
     }
   });
 
-  const batches = await Promise.all(requests);
-  const seen = new Set<string>();
-  const merged: OpenFoodFactsProduct[] = [];
+  const fdaQuery = clean
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)
+    .slice(0, 4)
+    .join('+AND+');
 
-  for (const list of batches) {
+  const fdaDirectPromise = fdaQuery
+    ? fetch(`https://api.fda.gov/drug/label.json?search=${fdaQuery}&limit=4`, {
+        signal,
+        headers: { Accept: 'application/json' },
+      })
+        .then(async (res) => {
+          if (!res.ok) return [];
+          const json = (await res.json()) as { results?: Array<Record<string, unknown>> };
+          return (json.results ?? []).map((label) => {
+            const openfda = (label.openfda as Record<string, unknown> | undefined) ?? {};
+            const str = (v: unknown) =>
+              typeof v === 'string' ? v.trim() : Array.isArray(v) && typeof v[0] === 'string' ? v[0].trim() : undefined;
+            const drug: RawFdaDrug = {
+              upc: str(openfda.upc),
+              brandName: str(openfda.brand_name),
+              genericName: str(openfda.generic_name),
+              manufacturer: str(openfda.manufacturer_name),
+              route: str(openfda.route),
+              purpose: str(label.purpose),
+              activeIngredients: str(label.active_ingredient),
+              inactiveIngredients: str(label.inactive_ingredient),
+              indications: str(label.indications_and_usage),
+              warnings: str(label.warnings),
+            };
+            const code = drug.upc || `fda-${Math.random().toString(36).slice(2, 8)}`;
+            return mergeExternalProductSources(code, null, null, null, drug);
+          });
+        })
+        .catch(() => [] as OpenFoodFactsProduct[])
+    : Promise.resolve([] as OpenFoodFactsProduct[]);
+
+  const [batches, fdaDirect] = await Promise.all([Promise.all(openFactsRequests), fdaDirectPromise]);
+  for (const list of [...batches, fdaDirect]) {
     for (const item of list) {
-      const dedupeKey = `${item.code}-${item.name ?? ''}`.toLowerCase();
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      merged.push(item);
+      pushUnique(item);
     }
   }
 
-  return merged.slice(0, 18);
+  return merged.slice(0, 24);
 }

@@ -1,12 +1,10 @@
 import { useRef, useState } from 'react';
 import {
   Camera,
-  Globe,
   ImagePlus,
   Languages,
   Loader2,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import { analyzePhotoInApp, type InAppLensResult } from '../core/inAppLens';
 import {
@@ -28,6 +26,14 @@ interface CatalogViewProps {
   onSelectBarcode: (barcode: string, format: ScanFormat, source: ScanSource) => void;
   onNotify: (message: string) => void;
 }
+
+const SAMPLE_SEARCHES = [
+  'Mentholated Dusting Powder',
+  'Dove Soap',
+  'Chanel Perfume',
+  'Olive Oil',
+  'Nutella',
+];
 
 export function CatalogView({
   appLanguage,
@@ -57,14 +63,14 @@ export function CatalogView({
   const handleAnalyzePhoto = async (file: File) => {
     setIsAnalyzingPhoto(true);
     setLensTranslated('');
-    setLensStage('Preparing photo inside MumScan...');
+    setLensStage('Reading photo...');
     try {
       const outcome = await analyzePhotoInApp(file, (step) => setLensStage(step));
       setLensResult(outcome);
       if (outcome.ocrText) {
         setTranslateInput(outcome.ocrText);
       }
-      onNotify('Visual Lens finished analyzing your photo inside MumScan!');
+      onNotify('Finished inspecting your photo.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not analyze that photo.');
     } finally {
@@ -81,7 +87,7 @@ export function CatalogView({
       setLensTranslated(res.translatedText);
       onNotify(`Translated to ${getLanguageDisplayName(appLanguage)}.`);
     } catch {
-      onNotify('Could not translate right now — check your internet connection.');
+      onNotify('Could not translate right now. Please check your internet connection.');
     } finally {
       setIsTranslatingLens(false);
     }
@@ -97,10 +103,10 @@ export function CatalogView({
       const found = await searchGlobalCatalog(q);
       setResults(found);
       if (found.length === 0) {
-        onNotify('No exact match in the global catalog — try snapping a label photo above.');
+        onNotify('No exact match found. Try a shorter brand or take a photo of the label above.');
       }
     } catch {
-      onNotify('Could not reach worldwide product catalogs right now.');
+      onNotify('Could not reach global product catalogs right now.');
     } finally {
       setIsSearching(false);
     }
@@ -117,9 +123,9 @@ export function CatalogView({
           ? 'Auto-detected'
           : `Detected: ${getLanguageDisplayName(res.detectedLang)}`,
       );
-      onNotify(res.fromCache ? 'Translated instantly from local cache.' : 'Translated!');
+      onNotify(res.fromCache ? 'Loaded translation from offline cache.' : 'Translated.');
     } catch {
-      onNotify('Free translation service was busy — please try again in a moment.');
+      onNotify('Translation service was busy. Please try again in a moment.');
     } finally {
       setIsTranslating(false);
     }
@@ -129,16 +135,12 @@ export function CatalogView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* 100% In-App Visual Lens (Zero External Redirects) */}
+      {/* Photo Reader */}
       <section className="panel-card">
-        <div className="chip-row">
-          <span className="pill pill-accent">100% Inside MumScan</span>
-          <span className="pill">No External Sites · No Ads · $0 Free</span>
-        </div>
-        <h2 className="section-heading">In-App Visual Lens</h2>
+        <h2 className="section-heading">Read a Label from a Photo</h2>
         <p className="section-lead">
-          Snap or pick a photo of any bottle, perfume, soap, jar, or foreign label—MumScan reads the
-          text, identifies what it is, explains ingredients, and translates right here.
+          Take or pick a photo of any bottle, tin, soap, perfume, or medicine box. MumScan reads
+          the printed label, explains what each ingredient does, and translates foreign text.
         </p>
 
         <div className="btn-row" style={{ marginTop: 14 }}>
@@ -149,7 +151,7 @@ export function CatalogView({
             onClick={() => cameraPhotoRef.current?.click()}
           >
             <Camera size={18} />
-            Take Photo with Camera
+            Take Photo
           </button>
           <button
             type="button"
@@ -158,7 +160,7 @@ export function CatalogView({
             onClick={() => libraryPhotoRef.current?.click()}
           >
             <ImagePlus size={18} />
-            Pick Photo from Library
+            Pick from Photos
           </button>
         </div>
 
@@ -192,8 +194,8 @@ export function CatalogView({
           <div style={{ marginTop: 16 }}>
             <SkeletonCard
               compact
-              title="Analyzing photo inside MumScan..."
-              subtitle={lensStage || 'Loading visual & text models...'}
+              title="Inspecting your photo..."
+              subtitle={lensStage || 'Reading label and checking product catalogs'}
               rows={4}
             />
           </div>
@@ -221,7 +223,7 @@ export function CatalogView({
                   }}
                 >
                   <span>
-                    <strong>Code Found:</strong> <code>{lensResult.barcode.rawValue}</code>
+                    <strong>Barcode Found:</strong> <code>{lensResult.barcode.rawValue}</code>
                   </span>
                   <button
                     type="button"
@@ -235,7 +237,7 @@ export function CatalogView({
                       )
                     }
                   >
-                    Open Full Code &amp; Safety Card
+                    Open Full Product Details
                   </button>
                 </div>
               </div>
@@ -243,9 +245,7 @@ export function CatalogView({
 
             {lensResult.predictions.length > 0 && (
               <div className="product-card" style={{ margin: 0 }}>
-                <strong style={{ display: 'block', marginBottom: 8 }}>
-                  Visual Object Matches (On-Device):
-                </strong>
+                <strong style={{ display: 'block', marginBottom: 8 }}>Visual Recognition:</strong>
                 <div className="chip-row" style={{ marginBottom: 0 }}>
                   {lensResult.predictions.map((pred) => (
                     <span key={pred.label} className="pill pill-accent">
@@ -324,8 +324,7 @@ export function CatalogView({
             {lensResult.directIngredients.length > 0 && (
               <div className="product-card" style={{ margin: 0 }}>
                 <strong style={{ display: 'block', marginBottom: 8 }}>
-                  Ingredients Read from Photo &amp; Their Functions (
-                  {lensResult.directIngredients.length}):
+                  Ingredients Read from Label ({lensResult.directIngredients.length}):
                 </strong>
                 <div className="detail-grid" style={{ margin: 0 }}>
                   {lensResult.directIngredients.map((item) => (
@@ -350,7 +349,7 @@ export function CatalogView({
             {lensResult.catalogMatches.length > 0 && (
               <div>
                 <strong style={{ display: 'block', marginBottom: 8 }}>
-                  Matching Worldwide Products Found:
+                  Matching Products Found:
                 </strong>
                 <div className="detail-grid" style={{ margin: 0 }}>
                   {lensResult.catalogMatches.slice(0, 4).map((item) => (
@@ -381,7 +380,7 @@ export function CatalogView({
                         style={{ minHeight: 42 }}
                         onClick={() => onSelectBarcode(item.code, 'EAN_13', 'sample')}
                       >
-                        View Full Ingredients &amp; Functions
+                        Open Product Details
                       </button>
                     </article>
                   ))}
@@ -392,19 +391,11 @@ export function CatalogView({
         )}
       </section>
 
-      {/* Worldwide Product Catalog Search */}
+      {/* Product Search */}
       <section className="panel-card">
-        <div className="chip-row">
-          <span className="pill pill-accent">
-            <Globe size={15} />
-            Worldwide Catalog (Zero Region Lock)
-          </span>
-          <span className="pill">Food · Drinks · Alcohol · Perfumes · Soaps</span>
-        </div>
-        <h2 className="section-heading">Search any product by name or barcode</h2>
+        <h2 className="section-heading">Search for a Product</h2>
         <p className="section-lead">
-          Type any item name worldwide to inspect its ingredients, selling points, and what each
-          ingredient does—all inside MumScan.
+          Type any item name or barcode number to look up nutrition facts, ingredients, and prices.
         </p>
 
         <form
@@ -417,18 +408,18 @@ export function CatalogView({
           <input
             className="input"
             style={{ flex: '1 1 240px' }}
-            placeholder="e.g. Dove Soap, Chanel Perfume, Olive Oil, Nutella..."
+            placeholder="Try Mentholated Dusting Powder, Dove Soap, Olive Oil, or a barcode..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <button type="submit" className="btn btn-primary" disabled={isSearching}>
             {isSearching ? <Loader2 size={18} className="spin-icon" /> : <Search size={18} />}
-            {isSearching ? 'Searching...' : 'Search Worldwide'}
+            {isSearching ? 'Searching...' : 'Search Catalogs'}
           </button>
         </form>
 
         <div className="btn-row" style={{ marginTop: 10 }}>
-          {['Dove Soap', 'Chanel Perfume', 'Olive Oil', 'Nutella'].map((sample) => (
+          {SAMPLE_SEARCHES.map((sample) => (
             <button
               key={sample}
               type="button"
@@ -436,7 +427,6 @@ export function CatalogView({
               style={{ minHeight: 40, padding: '6px 12px' }}
               onClick={() => void handleCatalogSearch(sample)}
             >
-              <Sparkles size={15} />
               {sample}
             </button>
           ))}
@@ -444,7 +434,7 @@ export function CatalogView({
 
         {isSearching && (
           <div style={{ marginTop: 16 }}>
-            <SkeletonCard compact title="Searching worldwide catalogs..." rows={3} />
+            <SkeletonCard compact title="Searching global product registries..." rows={3} />
           </div>
         )}
 
@@ -453,96 +443,111 @@ export function CatalogView({
             {results.length === 0 ? (
               <div className="history-item">
                 <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-                  No catalog entry found for <strong>{query}</strong>. Try a shorter brand name or
-                  use <strong>Take Photo with Camera</strong> above to read its label directly.
+                  No match found for <strong>{query}</strong>. Try a shorter brand name or tap{' '}
+                  <strong>Take Photo</strong> above to read its packaging directly.
                 </p>
               </div>
             ) : (
               <div className="detail-grid">
-                {results.map((item) => (
-                  <article key={`${item.code}-${item.name ?? ''}`} className="history-item">
-                    <div className="product-card-body">
-                      {item.imageUrl && (
-                        <img
-                          src={item.imageUrl}
-                          alt={item.name || 'Product'}
-                          className="product-thumb"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      )}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="chip-row" style={{ marginBottom: 6 }}>
-                          <span className="pill pill-accent">{item.classification}</span>
-                          {item.sourceName && <span className="pill">{item.sourceName}</span>}
-                          {item.quantity && <span className="pill">{item.quantity}</span>}
-                        </div>
-                        <h3 style={{ margin: '0 0 4px' }}>{item.name || 'Unnamed Product'}</h3>
-                        {item.brand && (
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-                            {item.brand} · Barcode: <code>{item.code}</code>
-                          </div>
+                {results.map((item) => {
+                  const hasNumericBarcode = /^\d{8,14}$/.test(item.code);
+                  return (
+                    <article key={`${item.code}-${item.name ?? ''}`} className="history-item">
+                      <div className="product-card-body">
+                        {item.imageUrl && (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name || 'Product'}
+                            className="product-thumb"
+                            loading="lazy"
+                            decoding="async"
+                          />
                         )}
-                        {item.ingredientBreakdown.length > 0 && (
-                          <p style={{ margin: '8px 0 0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                            <strong>{item.ingredientBreakdown.length} ingredients mapped</strong> —{' '}
-                            {item.ingredientBreakdown
-                              .slice(0, 3)
-                              .map((i) => `${i.name} (${i.role})`)
-                              .join(' · ')}
-                          </p>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="chip-row" style={{ marginBottom: 6 }}>
+                            <span className="pill pill-accent">{item.classification}</span>
+                            {item.sourceName && <span className="pill">{item.sourceName}</span>}
+                            {item.priceRange && <span className="pill">{item.priceRange}</span>}
+                            {item.quantity && <span className="pill">{item.quantity}</span>}
+                          </div>
+                          <h3 style={{ margin: '0 0 4px' }}>{item.name || 'Unnamed Product'}</h3>
+                          {(item.brand || hasNumericBarcode) && (
+                            <div style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
+                              {[item.brand, hasNumericBarcode ? `Barcode: ${item.code}` : null]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
+                          {item.description && !item.ingredientBreakdown.length && (
+                            <p style={{ margin: '8px 0 0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                              {item.description.slice(0, 180)}
+                              {item.description.length > 180 ? '...' : ''}
+                            </p>
+                          )}
+                          {item.ingredientBreakdown.length > 0 && (
+                            <p style={{ margin: '8px 0 0', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                              <strong>{item.ingredientBreakdown.length} ingredients mapped:</strong>{' '}
+                              {item.ingredientBreakdown
+                                .slice(0, 3)
+                                .map((i) => `${i.name} (${i.role})`)
+                                .join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="btn-row">
+                        {hasNumericBarcode && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ minHeight: 42 }}
+                            onClick={() => onSelectBarcode(item.code, 'EAN_13', 'sample')}
+                          >
+                            View Full Facts &amp; Prices
+                          </button>
+                        )}
+                        {item.ingredientsRaw && (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            style={{ minHeight: 42 }}
+                            onClick={() => {
+                              setTranslateInput(item.ingredientsRaw || '');
+                              onNotify('Copied ingredients into the Translator below.');
+                            }}
+                          >
+                            <Languages size={17} />
+                            Translate Ingredients
+                          </button>
                         )}
                       </div>
-                    </div>
-
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ minHeight: 42 }}
-                        onClick={() => onSelectBarcode(item.code, 'EAN_13', 'sample')}
-                      >
-                        View Full Ingredients &amp; Functions
-                      </button>
-                      {item.ingredientsRaw && (
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          style={{ minHeight: 42 }}
-                          onClick={() => {
-                            setTranslateInput(item.ingredientsRaw || '');
-                            onNotify('Copied ingredients into the In-App Translator below.');
-                          }}
-                        >
-                          <Languages size={17} />
-                          Translate Ingredients
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </section>
 
-      {/* 100% In-App Translator */}
+      {/* Label & Ingredient Translator */}
       <section className="panel-card">
         <div className="chip-row" style={{ marginBottom: 8 }}>
-          <span className="pill pill-accent">Auto-Detects Language (In-App)</span>
           {detectedLive !== 'unknown' && (
-            <span className="pill">Detected: {getLanguageDisplayName(detectedLive)}</span>
+            <span className="pill pill-accent">
+              Detected: {getLanguageDisplayName(detectedLive)}
+            </span>
           )}
         </div>
         <h2 className="section-heading">Label &amp; Ingredient Translator</h2>
         <p className="section-lead">
-          7 core languages built in (English, Spanish, Japanese, Chinese, French, Portuguese,
-          Arabic) plus extra languages downloadable on demand—all without leaving MumScan.
+          Automatically identifies 7 core languages (English, Spanish, Japanese, Chinese, French,
+          Portuguese, Arabic) plus additional languages when connected.
         </p>
         <div className="field-group" style={{ marginTop: 14 }}>
           <label htmlFor="translate-source" className="field-label">
-            Text or Ingredients (Language detected automatically)
+            Text or Ingredients
           </label>
           <textarea
             id="translate-source"
@@ -569,7 +574,7 @@ export function CatalogView({
                 </option>
               ))}
             </optgroup>
-            <optgroup label="Additional Languages (Downloaded via Internet)">
+            <optgroup label="Additional Online Languages">
               {EXTRA_ONLINE_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
                   {lang.label}
@@ -586,12 +591,12 @@ export function CatalogView({
             onClick={() => void handleTranslate()}
           >
             <Languages size={18} />
-            {isTranslating ? 'Translating...' : 'Auto-Detect & Translate'}
+            {isTranslating ? 'Translating...' : 'Detect Language & Translate'}
           </button>
         </div>
         {isTranslating && (
           <div style={{ marginTop: 14 }}>
-            <SkeletonCard compact title="Translating inside MumScan..." rows={2} />
+            <SkeletonCard compact title="Translating..." rows={2} />
           </div>
         )}
         {!isTranslating && translatedOutput && (

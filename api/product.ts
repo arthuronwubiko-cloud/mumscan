@@ -3,28 +3,64 @@ const OPEN_FACTS_FIELDS = [
   'product_name',
   'brands',
   'quantity',
+  'serving_size',
   'image_front_small_url',
+  'image_front_url',
   'nutriscore_grade',
+  'ecoscore_grade',
   'nova_group',
   'ingredients_text',
   'allergens_tags',
+  'additives_tags',
   'categories_tags',
   'labels_tags',
+  'stores',
+  'countries_tags',
   'nutriments',
 ].join(',');
 
+type OpenFactsSourceName =
+  | 'Open Food Facts'
+  | 'Open Beauty Facts'
+  | 'Open Products Facts'
+  | 'Open Pet Food Facts';
+
 interface OpenFactsTarget {
   origin: string;
-  sourceName: 'Open Food Facts' | 'Open Beauty Facts' | 'Open Products Facts';
+  sourceName: OpenFactsSourceName;
 }
 
 const OPEN_FACTS_ENDPOINTS: OpenFactsTarget[] = [
   { origin: 'https://world.openfoodfacts.org', sourceName: 'Open Food Facts' },
   { origin: 'https://world.openbeautyfacts.org', sourceName: 'Open Beauty Facts' },
   { origin: 'https://world.openproductsfacts.org', sourceName: 'Open Products Facts' },
+  { origin: 'https://world.openpetfoodfacts.org', sourceName: 'Open Pet Food Facts' },
 ];
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<unknown | null> {
+export interface NormalizedFdaDrug {
+  brandName?: string;
+  genericName?: string;
+  manufacturer?: string;
+  productType?: string;
+  route?: string;
+  purpose?: string;
+  activeIngredients?: string;
+  inactiveIngredients?: string;
+  indications?: string;
+  warnings?: string;
+}
+
+export interface NormalizedBookItem {
+  title?: string;
+  authors?: string[];
+  publishers?: string[];
+  publishDate?: string;
+  numberOfPages?: number;
+  subjects?: string[];
+  coverUrl?: string;
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<unknown | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -43,6 +79,166 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<unkn
   } finally {
     clearTimeout(timer);
   }
+}
+
+function scoreOpenFactsCompleteness(product: Record<string, unknown>): number {
+  let score = 0;
+  if (typeof product.product_name === 'string' && product.product_name.trim()) score += 4;
+  if (typeof product.ingredients_text === 'string' && product.ingredients_text.trim()) score += 4;
+  if (product.nutriments && typeof product.nutriments === 'object') score += 2;
+  if (typeof product.image_front_small_url === 'string' && product.image_front_small_url.trim()) {
+    score += 2;
+  }
+  if (typeof product.brands === 'string' && product.brands.trim()) score += 1;
+  if (typeof product.quantity === 'string' && product.quantity.trim()) score += 1;
+  return score;
+}
+
+function mergeOpenFactsHits(
+  hits: Array<{ sourceName: OpenFactsSourceName; product: Record<string, unknown> }>,
+): { sourceName: OpenFactsSourceName; product: Record<string, unknown> } | null {
+  if (hits.length === 0) return null;
+  const sorted = [...hits].sort(
+    (a, b) => scoreOpenFactsCompleteness(b.product) - scoreOpenFactsCompleteness(a.product),
+  );
+  const mergedProduct: Record<string, unknown> = { ...sorted[0].product };
+  for (const hit of sorted.slice(1)) {
+    for (const [key, value] of Object.entries(hit.product)) {
+      const existing = mergedProduct[key];
+      const existingEmpty =
+        existing === undefined ||
+        existing === null ||
+        existing === '' ||
+        (Array.isArray(existing) && existing.length === 0);
+      const incomingNonEmpty =
+        value !== undefined &&
+        value !== null &&
+        value !== '' &&
+        (!Array.isArray(value) || value.length > 0);
+      if (existingEmpty && incomingNonEmpty) {
+        mergedProduct[key] = value;
+      }
+    }
+  }
+  return {
+    sourceName: sorted[0].sourceName,
+    product: mergedProduct,
+  };
+}
+
+function pickFirstString(val: unknown): string | undefined {
+  if (typeof val === 'string') return val.trim() || undefined;
+  if (Array.isArray(val) && typeof val[0] === 'string') return val[0].trim() || undefined;
+  return undefined;
+}
+
+async function lookupOpenFdaByUpc(variants: string[]): Promise<NormalizedFdaDrug | null> {
+  for (const code of variants) {
+    const labelPayload = (await fetchJsonWithTimeout(
+      `https://api.fda.gov/drug/label.json?search=${encodeURIComponent(`openfda.upc:"${code}"`)}&limit=1`,
+      5500,
+    )) as { results?: Array<Record<string, unknown>> } | null;
+
+    const label = labelPayload?.results?.[0];
+    if (label) {
+      const openfda = (label.openfda as Record<string, unknown> | undefined) ?? {};
+      return {
+        brandName: pickFirstString(openfda.brand_name),
+        genericName: pickFirstString(openfda.generic_name),
+        manufacturer: pickFirstString(openfda.manufacturer_name),
+        productType: pickFirstString(openfda.product_type),
+        route: pickFirstString(openfda.route),
+        purpose: pickFirstString(label.purpose),
+        activeIngredients: pickFirstString(label.active_ingredient),
+        inactiveIngredients: pickFirstString(label.inactive_ingredient),
+        indications: pickFirstString(label.indications_and_usage),
+        warnings: pickFirstString(label.warnings),
+      };
+    }
+
+    const ndcPayload = (await fetchJsonWithTimeout(
+      `https://api.fda.gov/drug/ndc.json?search=${encodeURIComponent(`openfda.upc:"${code}"`)}&limit=1`,
+      5500,
+    )) as { results?: Array<Record<string, unknown>> } | null;
+
+    const ndc = ndcPayload?.results?.[0];
+    if (ndc) {
+      const activeList = Array.isArray(ndc.active_ingredients)
+        ? (ndc.active_ingredients as Array<{ name?: string; strength?: string }>)
+            .map((a) => (a.name && a.strength ? `${a.name} (${a.strength})` : a.name))
+            .filter(Boolean)
+            .join(', ')
+        : undefined;
+      return {
+        brandName: pickFirstString(ndc.brand_name),
+        genericName: pickFirstString(ndc.generic_name),
+        manufacturer: pickFirstString(ndc.labeler_name),
+        productType: pickFirstString(ndc.product_type),
+        route: pickFirstString(ndc.route),
+        activeIngredients: activeList || undefined,
+      };
+    }
+  }
+  return null;
+}
+
+async function lookupOpenLibraryIsbn(isbnCode: string): Promise<NormalizedBookItem | null> {
+  if (!/^97[89]\d{10}$/.test(isbnCode)) return null;
+  const payload = (await fetchJsonWithTimeout(
+    `https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(`ISBN:${isbnCode}`)}&format=json&jscmd=data`,
+    5500,
+  )) as Record<string, Record<string, unknown>> | null;
+
+  const entry = payload?.[`ISBN:${isbnCode}`];
+  if (!entry) return null;
+
+  const authors = Array.isArray(entry.authors)
+    ? (entry.authors as Array<{ name?: string }>).map((a) => a.name).filter((n): n is string => Boolean(n))
+    : undefined;
+  const publishers = Array.isArray(entry.publishers)
+    ? (entry.publishers as Array<{ name?: string }>)
+        .map((p) => p.name)
+        .filter((n): n is string => Boolean(n))
+    : undefined;
+  const subjects = Array.isArray(entry.subjects)
+    ? (entry.subjects as Array<{ name?: string }>)
+        .slice(0, 6)
+        .map((s) => s.name)
+        .filter((n): n is string => Boolean(n))
+    : undefined;
+  const cover = entry.cover as { medium?: string; small?: string; large?: string } | undefined;
+
+  return {
+    title: typeof entry.title === 'string' ? entry.title : undefined,
+    authors,
+    publishers,
+    publishDate: typeof entry.publish_date === 'string' ? entry.publish_date : undefined,
+    numberOfPages: typeof entry.number_of_pages === 'number' ? entry.number_of_pages : undefined,
+    subjects,
+    coverUrl: cover?.medium || cover?.small || cover?.large,
+  };
+}
+
+function normalizeUpcItem(raw: Record<string, unknown>): Record<string, unknown> {
+  const offers = Array.isArray(raw.offers)
+    ? (raw.offers as Array<Record<string, unknown>>)
+        .filter((o) => typeof o.merchant === 'string' && o.merchant.trim().length > 0)
+        .slice(0, 10)
+        .map((o) => ({
+          merchant: String(o.merchant).trim(),
+          title: typeof o.title === 'string' ? o.title.trim() : undefined,
+          price: o.price,
+          currency: typeof o.currency === 'string' ? o.currency.trim() : undefined,
+          condition: typeof o.condition === 'string' ? o.condition.trim() : undefined,
+          availability: typeof o.availability === 'string' ? o.availability.trim() : undefined,
+          domain: typeof o.domain === 'string' ? o.domain.trim() : undefined,
+        }))
+    : undefined;
+
+  return {
+    ...raw,
+    offers,
+  };
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -67,6 +263,7 @@ export async function GET(request: Request): Promise<Response> {
     const primaryOpenFactsCode = rawCode.length === 12 ? `0${rawCode}` : rawCode;
     const upcCandidate =
       rawCode.length === 13 && rawCode.startsWith('0') ? rawCode.slice(1) : rawCode;
+    const uniqueVariants = Array.from(new Set([upcCandidate, ...codeVariants]));
 
     const openFactsRequests = OPEN_FACTS_ENDPOINTS.map(async (ep) => {
       const payload = (await fetchJsonWithTimeout(
@@ -90,37 +287,43 @@ export async function GET(request: Request): Promise<Response> {
     });
 
     const upcRequest = (async () => {
-      for (const candidate of Array.from(new Set([upcCandidate, ...codeVariants]))) {
+      for (const candidate of uniqueVariants) {
         const upcPayload = (await fetchJsonWithTimeout(
           `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(candidate)}`,
         )) as { items?: Array<Record<string, unknown>> } | null;
 
         if (upcPayload?.items && upcPayload.items.length > 0) {
-          return upcPayload.items[0];
+          return normalizeUpcItem(upcPayload.items[0]);
         }
       }
       return null;
     })();
 
-    const [openFactsSettled, upcSettled] = await Promise.all([
+    const fdaRequest = lookupOpenFdaByUpc(uniqueVariants).catch(() => null);
+    const bookRequest = lookupOpenLibraryIsbn(primaryOpenFactsCode).catch(() => null);
+
+    const [openFactsSettled, upcSettled, fdaDrug, bookItem] = await Promise.all([
       Promise.allSettled(openFactsRequests),
       Promise.resolve(upcRequest).catch((err) => {
         console.error('UPCitemdb lookup failed:', err);
         return null;
       }),
+      fdaRequest,
+      bookRequest,
     ]);
 
-    let openFactsMatch: {
-      sourceName: OpenFactsTarget['sourceName'];
+    const openFactsHits: Array<{
+      sourceName: OpenFactsSourceName;
       product: Record<string, unknown>;
-    } | null = null;
+    }> = [];
 
     for (const outcome of openFactsSettled) {
       if (outcome.status === 'fulfilled' && outcome.value) {
-        openFactsMatch = outcome.value;
-        break;
+        openFactsHits.push(outcome.value);
       }
     }
+
+    const openFactsMatch = mergeOpenFactsHits(openFactsHits);
 
     return Response.json(
       {
@@ -128,6 +331,8 @@ export async function GET(request: Request): Promise<Response> {
         openFactsSource: openFactsMatch?.sourceName ?? null,
         openFactsProduct: openFactsMatch?.product ?? null,
         upcItem: upcSettled ?? null,
+        fdaDrug: fdaDrug ?? null,
+        bookItem: bookItem ?? null,
       },
       {
         status: 200,

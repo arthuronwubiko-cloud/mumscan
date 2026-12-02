@@ -24,7 +24,7 @@ export function SkeletonCard({
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <strong style={{ display: 'block' }}>
-            {title || 'Loading inside MumScan...'}
+            {title || 'Loading...'}
           </strong>
           {subtitle && (
             <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>

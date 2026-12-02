@@ -75,12 +75,12 @@ let cachedMobileNet: {
 export function extractIngredientsSnippet(rawText: string): string | undefined {
   if (!rawText || !rawText.trim()) return undefined;
   const match = rawText.match(
-    /(?:ingredients?|ingrédients?|ingredientes?|المكونات)\s*[:：]\s*([\s\S]+)/i,
+    /(?:ingredients?|ingrédients?|ingredientes?|active\s+ingredients?|المكونات)\s*[:：]\s*([\s\S]+)/i,
   );
   if (!match?.[1]) return undefined;
 
   const afterColon = match[1]
-    .split(/\n\s*\n|(?:contains|allergen|nutrition|distributed by|manufactured|keep cool)/i)[0]
+    .split(/\n\s*\n|(?:contains|allergen|nutrition|distributed by|manufactured|keep cool|directions)/i)[0]
     ?.replace(/\s+/g, ' ')
     .trim();
 
@@ -135,6 +135,38 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * Downscales large 12MP–48MP phone photos before running OCR / MobileNet so mobile Safari/Chrome stays responsive.
+ */
+export async function downscaleImageForLens(
+  file: File | Blob,
+  maxDimension = 1280,
+): Promise<string> {
+  const dataUrl = await readBlobAsDataUrl(file);
+  if (typeof document === 'undefined') return dataUrl;
+
+  try {
+    const img = await loadImage(dataUrl);
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height || Math.max(width, height) <= maxDimension) {
+      return dataUrl;
+    }
+
+    const scale = maxDimension / Math.max(width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.88);
+  } catch {
+    return dataUrl;
+  }
+}
+
 async function classifyImageWithMobileNet(img: HTMLImageElement): Promise<VisualPrediction[]> {
   try {
     if (!cachedMobileNet) {
@@ -169,8 +201,8 @@ export async function fetchWikipediaOverview(
   const cleanTopic = topic.split(',')[0]?.trim();
   if (!cleanTopic || cleanTopic.length < 2) return undefined;
 
-  try {
-    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanTopic)}`;
+  const trySummary = async (title: string): Promise<WikiOverview | undefined> => {
+    const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
     const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
     if (!res.ok) return undefined;
     const data = (await res.json()) as {
@@ -181,25 +213,36 @@ export async function fetchWikipediaOverview(
     };
     if (data.type === 'disambiguation' || !data.extract) return undefined;
     return {
-      title: data.title || cleanTopic,
+      title: data.title || title,
       extract: data.extract,
       thumbnailUrl: data.thumbnail?.source,
     };
+  };
+
+  try {
+    const direct = await trySummary(cleanTopic);
+    if (direct) return direct;
+
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanTopic)}&limit=1&format=json&origin=*`;
+    const searchRes = await fetch(searchUrl, { signal, headers: { Accept: 'application/json' } });
+    if (!searchRes.ok) return undefined;
+    const searchJson = (await searchRes.json()) as [string, string[], string[], string[]];
+    const bestTitle = searchJson?.[1]?.[0];
+    if (!bestTitle) return undefined;
+    return await trySummary(bestTitle);
   } catch {
     return undefined;
   }
 }
 
 /**
- * 100% in-app Visual Lens pipeline: decodes barcodes, runs lazy-loaded on-device MobileNet & OCR,
- * extracts photographed ingredients + functions, searches global catalogs, and loads an in-app overview.
+ * In-app Visual Lens pipeline: decodes barcodes, runs downscaled on-device MobileNet & OCR,
+ * extracts photographed ingredients + functions, searches global catalogs, and loads an overview.
  */
 export async function analyzePhotoInApp(
   file: File | Blob,
   onProgress?: (step: string) => void,
 ): Promise<InAppLensResult> {
-  const previewUrl = await readBlobAsDataUrl(file);
-
   onProgress?.('Checking for barcodes or QR codes...');
   let barcode: { rawValue: string; format: ScanFormat } | undefined;
   try {
@@ -209,27 +252,42 @@ export async function analyzePhotoInApp(
     barcode = undefined;
   }
 
-  onProgress?.('Identifying object & reading printed label...');
+  onProgress?.('Optimizing photo for fast label reading...');
+  const previewUrl = await downscaleImageForLens(file, 1280);
+
+  onProgress?.('Identifying item & reading printed text...');
   const img = await loadImage(previewUrl);
   const [predictions, ocrText] = await Promise.all([
     classifyImageWithMobileNet(img),
     readTextWithTesseract(previewUrl),
   ]);
 
-  onProgress?.('Checking ingredients & worldwide product catalog...');
+  onProgress?.('Matching ingredients & worldwide catalogs...');
   const ingredientsSnippet = extractIngredientsSnippet(ocrText);
   const directIngredients = parseIngredientsWithFunctions(ingredientsSnippet);
   const ocrQuery = extractSearchTermsFromOcr(ocrText);
   const topVisualTerm = predictions[0]?.label.split(',')[0]?.trim() || '';
   const searchQuery = ocrQuery || topVisualTerm;
 
+  const findCatalogMatches = async (): Promise<OpenFoodFactsProduct[]> => {
+    if (barcode) {
+      return searchGlobalCatalog(barcode.rawValue).catch(() => []);
+    }
+    if (!searchQuery) return [];
+    const firstTry = await searchGlobalCatalog(searchQuery).catch(() => []);
+    if (firstTry.length > 0) return firstTry;
+
+    const words = ocrQuery.split(/\s+/).filter(Boolean);
+    if (words.length >= 3) {
+      const narrowerQuery = words.slice(-2).join(' ');
+      return searchGlobalCatalog(narrowerQuery).catch(() => []);
+    }
+    return [];
+  };
+
   const [catalogMatches, wikiOverview] = await Promise.all([
-    barcode
-      ? searchGlobalCatalog(barcode.rawValue).catch(() => [])
-      : searchQuery
-        ? searchGlobalCatalog(searchQuery).catch(() => [])
-        : Promise.resolve([]),
-    fetchWikipediaOverview(topVisualTerm || searchQuery),
+    findCatalogMatches(),
+    fetchWikipediaOverview(ocrQuery || topVisualTerm),
   ]);
 
   return {

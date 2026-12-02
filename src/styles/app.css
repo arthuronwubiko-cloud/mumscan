@@ -11,6 +11,7 @@ body,
   padding: 0;
   min-height: 100%;
   max-width: 100%;
+  overflow-x: hidden;
   overflow-x: clip;
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -46,6 +47,7 @@ textarea:focus-visible {
 .app-shell {
   min-height: 100dvh;
   max-width: 100%;
+  overflow-x: hidden;
   overflow-x: clip;
   display: flex;
   flex-direction: column;
@@ -64,6 +66,7 @@ textarea:focus-visible {
   gap: 8px;
   padding: 10px 14px;
   background: rgba(250, 242, 230, 0.94);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-hairline);
 }
@@ -125,7 +128,6 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.runtime-pill,
 .header-font-select {
   display: none;
 }
@@ -207,6 +209,7 @@ textarea:focus-visible {
   gap: 2px;
   padding: 6px 4px calc(6px + var(--safe-bottom));
   background: rgba(255, 253, 249, 0.97);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border-hairline);
   box-shadow: 0 -4px 18px rgba(35, 32, 29, 0.06);
@@ -279,19 +282,6 @@ textarea:focus-visible {
 }
 
 @media (min-width: 860px) {
-  .runtime-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-hairline);
-    font-size: calc(0.82rem * var(--font-scale));
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-
   .header-font-select {
     display: inline-block;
   }
@@ -1005,6 +995,7 @@ textarea:focus-visible {
   place-items: center;
   padding: 14px;
   background: rgba(38, 28, 21, 0.45);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 
@@ -1017,4 +1008,98 @@ textarea:focus-visible {
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-floating);
+}
+
+/* In-App Nutrition & Store Price Subcards */
+.subcard-panel {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+}
+
+.subcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.nutrition-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.nutrition-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.nutrition-label {
+  font-size: calc(0.76rem * var(--font-scale));
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.nutrition-val {
+  font-family: var(--font-mono);
+  font-size: calc(0.95rem * var(--font-scale));
+  color: var(--text-primary);
+}
+
+.offer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.offer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.storage-bar {
+  margin-top: 12px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.storage-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-primary);
+  transition: width 0.3s ease;
+}
+
+@media (pointer: coarse) {
+  .desktop-dropzone {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reticle-laser,
+  .m-loader-logo,
+  .skeleton-block,
+  .spin-icon {
+    animation: none;
+  }
 }

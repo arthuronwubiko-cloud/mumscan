@@ -44,18 +44,18 @@ export interface UiStrings {
 
 const STRINGS: Record<AppLanguage, UiStrings> = {
   en: {
-    brandSubtitle: 'Clear, calm & safe QR & product scanner',
+    brandSubtitle: 'Clear & safe QR and product scanner',
     guideLangBtn: 'Language & Guide',
     tabs: {
       scan: 'Scan Code',
-      catalog: 'Search & Lens',
+      catalog: 'Photo & Search',
       create: 'Create QR',
       history: 'Saved Scans',
-      platforms: 'Devices',
+      platforms: 'App & Phone',
     },
     scanHeading: 'Scan any QR or product barcode',
     scanLead:
-      'Point your camera or choose a photo—links are checked for safety and products list every ingredient & its role.',
+      'Point your camera or pick a photo. Website links are checked for safety, and barcodes load nutrition, store prices, and ingredients.',
     startCamera: 'Start Camera Scan',
     pauseCamera: 'Pause Camera',
     scanPhotos: 'Scan from Photos',
@@ -63,23 +63,23 @@ const STRINGS: Record<AppLanguage, UiStrings> = {
     batchOn: 'Batch Mode On',
     batchOff: 'Scan Multiple Items',
     onboardingTitle: 'Welcome to MumScan',
-    onboardingChooseLang: 'Choose the language you want to see the app in:',
-    onboardingGuideTitle: 'How to use MumScan in 3 easy steps',
+    onboardingChooseLang: 'Choose your app language:',
+    onboardingGuideTitle: 'Using MumScan in 3 steps',
     onboardingSteps: [
       {
         title: '1. Scan Any Code or Photo',
-        body: 'Tap Start Camera Scan to point at QR codes, food jars, drinks, perfumes, or soaps—or tap Scan from Photos for screenshots.',
+        body: 'Tap Start Camera Scan for live QR codes and bottles, or choose a photo from your library.',
       },
       {
-        title: '2. Safety Check & Ingredients',
-        body: 'Website links are checked before opening. Product barcodes cache locally and explain what every ingredient does.',
+        title: '2. Safety Check, Facts & Prices',
+        body: 'Links are verified before opening. Product barcodes cache offline and display nutrition, store prices, and ingredient roles.',
       },
       {
-        title: '3. Auto-Detect & Translate',
-        body: 'Scanned text automatically detects its language and translates into your chosen language with one tap.',
+        title: '3. Detect Language & Translate',
+        body: 'Scanned labels automatically detect their language and translate on screen with one tap.',
       },
     ],
-    onboardingStartBtn: 'Start Using MumScan',
+    onboardingStartBtn: 'Start Scanning',
   },
   es: {
     brandSubtitle: 'Escáner claro y seguro de QR y productos',

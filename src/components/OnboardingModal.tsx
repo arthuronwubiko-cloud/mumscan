@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   Globe2,
   Smartphone,
-  Sparkles,
   Type,
   X,
 } from 'lucide-react';
@@ -39,12 +39,31 @@ export function OnboardingModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const strings = getStrings(appLanguage);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="onboarding-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal-card">
         <div
           style={{
@@ -76,7 +95,6 @@ export function OnboardingModal({
           </button>
         </div>
 
-        {/* Visual 3-Step Progress Bar */}
         <div
           style={{
             display: 'grid',
@@ -99,7 +117,6 @@ export function OnboardingModal({
           ))}
         </div>
 
-        {/* Step 1: Welcome, Language & Reading Comfort */}
         {step === 0 && (
           <div style={{ marginTop: 18 }}>
             <p className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -127,7 +144,7 @@ export function OnboardingModal({
                   style={{ display: 'flex', alignItems: 'center', gap: 8 }}
                 >
                   <Type size={18} color="var(--accent-primary)" />
-                  Comfortable Reading Font (Includes Microsoft Fonts)
+                  Reading Font
                 </label>
                 <select
                   id="modal-font-select"
@@ -146,7 +163,6 @@ export function OnboardingModal({
           </div>
         )}
 
-        {/* Step 2: How MumScan Protects & Helps You */}
         {step === 1 && (
           <div style={{ marginTop: 18 }}>
             <h3
@@ -158,7 +174,7 @@ export function OnboardingModal({
                 gap: 8,
               }}
             >
-              <Sparkles size={19} color="var(--accent-primary)" />
+              <BookOpen size={19} color="var(--accent-primary)" />
               {strings.onboardingGuideTitle}
             </h3>
             <div className="detail-grid" style={{ margin: 0 }}>
@@ -185,7 +201,6 @@ export function OnboardingModal({
           </div>
         )}
 
-        {/* Step 3: Save to Home Screen & Start */}
         {step === 2 && (
           <div style={{ marginTop: 18 }}>
             <h3
@@ -198,28 +213,28 @@ export function OnboardingModal({
               }}
             >
               <Smartphone size={19} color="var(--accent-primary)" />
-              Keep MumScan on Your Home Screen
+              Add MumScan to Your Home Screen
             </h3>
             <div className="detail-grid" style={{ margin: 0 }}>
               <div
                 className="detail-row"
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
               >
-                <strong>On iPhone (Safari)</strong>
+                <strong>iPhone (Safari)</strong>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.93rem' }}>
-                  Tap the <strong>Share</strong> icon at the bottom of Safari &rarr;{' '}
-                  <strong>Add to Home Screen</strong>. It opens full-screen with the Greek{' '}
-                  <strong>M</strong> icon and updates automatically whenever new features arrive.
+                  Tap <strong>Share</strong> at the bottom of Safari and choose{' '}
+                  <strong>Add to Home Screen</strong>. It opens full-screen and stays up to date
+                  automatically.
                 </span>
               </div>
               <div
                 className="detail-row"
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
               >
-                <strong>Everything Stays Inside MumScan</strong>
+                <strong>Food Facts, Prices &amp; Lens in One Place</strong>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.93rem' }}>
-                  Visual Lens, ingredient breakdowns, safety warnings, and translations all run
-                  right inside this screen—never sending you away to confusing pages.
+                  Nutrition panels, ingredient roles, store prices, and label translations all
+                  display right here on screen.
                 </span>
               </div>
             </div>

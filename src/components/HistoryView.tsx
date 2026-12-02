@@ -94,7 +94,7 @@ export function HistoryView({
         <div>
           <h2 className="section-heading">Saved Scans</h2>
           <p className="section-lead">
-            Stored safely on this device only—search anytime or export to Excel / Apple Numbers.
+            Stored locally on this device. Search anytime or export to Excel or Apple Numbers.
           </p>
         </div>
 

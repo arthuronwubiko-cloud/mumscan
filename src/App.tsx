@@ -8,6 +8,7 @@ import {
   loadAppLanguage,
   loadFontPreset,
   loadScanHistory,
+  loadScanHistoryAsync,
   loadTextSizePreference,
   markOnboardingDone,
   saveAppLanguage,
@@ -15,7 +16,8 @@ import {
   saveScanHistory,
   saveTextSizePreference,
 } from './core/storage';
-import { detectRuntimeTarget, getRuntimeLabel, triggerHaptic } from './platform/bridge';
+import { detectRuntimeTarget, triggerHaptic } from './platform/bridge';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ScannerView } from './components/ScannerView';
 import { SkeletonCard } from './components/SkeletonCard';
@@ -43,17 +45,17 @@ const PlatformOverview = lazy(() =>
 );
 
 const FONT_OPTIONS: Array<{ id: FontPreset; label: string }> = [
-  { id: 'editorial', label: 'Font: Whiskey Cream (Georgia & Segoe)' },
-  { id: 'segoe', label: 'Microsoft: Segoe UI' },
-  { id: 'calibri', label: 'Microsoft: Calibri' },
-  { id: 'cambria', label: 'Microsoft: Cambria' },
-  { id: 'georgia', label: 'Microsoft: Georgia' },
-  { id: 'verdana', label: 'Microsoft: Verdana' },
-  { id: 'trebuchet', label: 'Microsoft: Trebuchet MS' },
-  { id: 'tahoma', label: 'Microsoft: Tahoma' },
-  { id: 'arial', label: 'Microsoft: Arial' },
-  { id: 'times', label: 'Microsoft: Times New Roman' },
-  { id: 'consolas', label: 'Microsoft: Consolas' },
+  { id: 'editorial', label: 'Whiskey Cream (Default)' },
+  { id: 'segoe', label: 'Segoe UI' },
+  { id: 'calibri', label: 'Calibri' },
+  { id: 'cambria', label: 'Cambria' },
+  { id: 'georgia', label: 'Georgia' },
+  { id: 'verdana', label: 'Verdana' },
+  { id: 'trebuchet', label: 'Trebuchet MS' },
+  { id: 'tahoma', label: 'Tahoma' },
+  { id: 'arial', label: 'Arial' },
+  { id: 'times', label: 'Times New Roman' },
+  { id: 'consolas', label: 'Consolas' },
 ];
 
 function createScanId(): string {
@@ -76,6 +78,21 @@ export function App() {
   const runtimeTarget = detectRuntimeTarget();
   const isMacElectron = runtimeTarget === 'macos-desktop';
   const strings = getStrings(appLanguage);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadScanHistoryAsync().then((loaded) => {
+      if (cancelled || loaded.length === 0) return;
+      setHistory((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const merged = [...prev, ...loaded.filter((item) => !seen.has(item.id))];
+        return merged.slice(0, 5000);
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.textSize = textSize;
@@ -123,7 +140,7 @@ export function App() {
       };
       triggerHaptic(35);
       setActiveRecord(record);
-      setHistory((prev) => [record, ...prev].slice(0, 500));
+      setHistory((prev) => [record, ...prev].slice(0, 5000));
     },
     [],
   );
@@ -141,7 +158,7 @@ export function App() {
             const decoded = await decodeImageSource(blob);
             handleScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
             setActiveTab('scan');
-            notify('Scanned the QR or barcode from your pasted image!');
+            notify('Scanned the code from your pasted image.');
           } catch (err) {
             notify(err instanceof Error ? err.message : 'No code found in pasted image.');
           }
@@ -167,7 +184,7 @@ export function App() {
         const decoded = await decodeImageSource(dataUrl);
         handleScanCaptured(decoded.rawValue, decoded.format, 'clipboard');
         setActiveTab('scan');
-        notify('Scanned image from your Mac clipboard!');
+        notify('Scanned image from your Mac clipboard.');
       } catch (err) {
         notify(err instanceof Error ? err.message : 'No QR or barcode found in clipboard image.');
       }
@@ -194,7 +211,7 @@ export function App() {
     badge?: number;
   }> = [
     { id: 'scan', label: strings.tabs.scan, mobileLabel: 'Scan', icon: ScanLine },
-    { id: 'catalog', label: strings.tabs.catalog, mobileLabel: 'Lens', icon: Search },
+    { id: 'catalog', label: strings.tabs.catalog, mobileLabel: 'Search', icon: Search },
     { id: 'create', label: strings.tabs.create, mobileLabel: 'Create', icon: QrCode },
     {
       id: 'history',
@@ -203,7 +220,7 @@ export function App() {
       icon: History,
       badge: history.length > 0 ? history.length : undefined,
     },
-    { id: 'platforms', label: strings.tabs.platforms, mobileLabel: 'Setup', icon: Laptop },
+    { id: 'platforms', label: strings.tabs.platforms, mobileLabel: 'Help', icon: Laptop },
   ];
 
   return (
@@ -220,7 +237,6 @@ export function App() {
         </div>
 
         <div className="header-controls">
-          <span className="runtime-pill">{getRuntimeLabel(runtimeTarget)}</span>
           <button
             type="button"
             className="text-size-btn"
@@ -255,7 +271,7 @@ export function App() {
           >
             <Type size={16} />
             <span className="desktop-only-label">
-              {textSize === 'large' ? 'Text: Large' : 'A / A+ Text'}
+              {textSize === 'large' ? 'Text: Large' : 'Larger Text'}
             </span>
             <span className="mobile-only-label">
               {textSize === 'large' ? 'A+' : 'A'}
@@ -286,61 +302,64 @@ export function App() {
         </nav>
 
         <main className="page-content">
-          {activeTab === 'scan' && (
-            <ScannerView
-              appLanguage={appLanguage}
-              activeRecord={activeRecord}
-              onScanCaptured={handleScanCaptured}
-              onToggleFavorite={handleToggleFavorite}
-              onClearCurrent={() => setActiveRecord(null)}
-              onNotify={notify}
-            />
-          )}
+          <ErrorBoundary key={activeTab}>
+            {activeTab === 'scan' && (
+              <ScannerView
+                appLanguage={appLanguage}
+                activeRecord={activeRecord}
+                onScanCaptured={handleScanCaptured}
+                onToggleFavorite={handleToggleFavorite}
+                onClearCurrent={() => setActiveRecord(null)}
+                onOpenLens={() => setActiveTab('catalog')}
+                onNotify={notify}
+              />
+            )}
 
-          {activeTab !== 'scan' && (
-            <Suspense fallback={<SkeletonCard title="Loading section..." rows={4} />}>
-              {activeTab === 'catalog' && (
-                <CatalogView
-                  appLanguage={appLanguage}
-                  onSelectBarcode={(barcode, format, source) => {
-                    handleScanCaptured(barcode, format, source);
-                    setActiveTab('scan');
-                  }}
-                  onNotify={notify}
-                />
-              )}
+            {activeTab !== 'scan' && (
+              <Suspense fallback={<SkeletonCard title="Loading section..." rows={4} />}>
+                {activeTab === 'catalog' && (
+                  <CatalogView
+                    appLanguage={appLanguage}
+                    onSelectBarcode={(barcode, format, source) => {
+                      handleScanCaptured(barcode, format, source);
+                      setActiveTab('scan');
+                    }}
+                    onNotify={notify}
+                  />
+                )}
 
-              {activeTab === 'create' && (
-                <GeneratorView
-                  onSendToScanner={(payload) => {
-                    handleScanCaptured(payload, 'QR_CODE', 'sample');
-                    setActiveTab('scan');
-                    notify('Loaded your generated QR code into the scanner preview!');
-                  }}
-                  onNotify={notify}
-                />
-              )}
+                {activeTab === 'create' && (
+                  <GeneratorView
+                    onSendToScanner={(payload) => {
+                      handleScanCaptured(payload, 'QR_CODE', 'sample');
+                      setActiveTab('scan');
+                      notify('Loaded your QR code into the scanner.');
+                    }}
+                    onNotify={notify}
+                  />
+                )}
 
-              {activeTab === 'history' && (
-                <HistoryView
-                  records={history}
-                  onInspect={(rec) => {
-                    setActiveRecord(rec);
-                    setActiveTab('scan');
-                  }}
-                  onToggleFavorite={handleToggleFavorite}
-                  onDeleteRecord={handleDeleteRecord}
-                  onClearAll={() => {
-                    setHistory([]);
-                    setActiveRecord(null);
-                  }}
-                  onNotify={notify}
-                />
-              )}
+                {activeTab === 'history' && (
+                  <HistoryView
+                    records={history}
+                    onInspect={(rec) => {
+                      setActiveRecord(rec);
+                      setActiveTab('scan');
+                    }}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDeleteRecord={handleDeleteRecord}
+                    onClearAll={() => {
+                      setHistory([]);
+                      setActiveRecord(null);
+                    }}
+                    onNotify={notify}
+                  />
+                )}
 
-              {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
-            </Suspense>
-          )}
+                {activeTab === 'platforms' && <PlatformOverview onNotify={notify} />}
+              </Suspense>
+            )}
+          </ErrorBoundary>
         </main>
       </div>
 

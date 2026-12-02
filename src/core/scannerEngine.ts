@@ -40,7 +40,6 @@ const SUPPORTED_ZXING_FORMATS = [
   BarcodeFormat.EAN_8,
   BarcodeFormat.UPC_A,
   BarcodeFormat.UPC_E,
-  BarcodeFormat.UPC_EAN_EXTENSION,
   BarcodeFormat.RSS_14,
   BarcodeFormat.CODE_128,
   BarcodeFormat.CODE_39,
@@ -48,13 +47,56 @@ const SUPPORTED_ZXING_FORMATS = [
   BarcodeFormat.ITF,
 ];
 
+const LINEAR_1D_FORMATS = new Set<ScanFormat>([
+  'EAN_13',
+  'EAN_8',
+  'UPC_A',
+  'UPC_E',
+  'CODE_128',
+  'CODE_39',
+  'CODE_93',
+  'ITF',
+]);
+
+const GTIN_CHECKSUM_FORMATS = new Set<ScanFormat>(['EAN_13', 'EAN_8', 'UPC_A', 'ITF']);
+
+/**
+ * Validates standard GS1 Mod-10 check digits for 8, 12, 13, and 14-digit retail barcodes.
+ * Returns true for non-GTIN digit lengths so Code-128 / serial barcodes are not rejected.
+ */
+export function isValidGtinCheckDigit(code: string): boolean {
+  const digits = code.trim();
+  if (!/^\d+$/.test(digits)) return false;
+  if (![8, 12, 13, 14].includes(digits.length)) return true;
+
+  const checkDigit = Number.parseInt(digits[digits.length - 1]!, 10);
+  const body = digits.slice(0, -1);
+  let sum = 0;
+
+  for (let i = body.length - 1, posFromRight = 1; i >= 0; i -= 1, posFromRight += 1) {
+    const d = Number.parseInt(body[i]!, 10);
+    sum += posFromRight % 2 === 1 ? d * 3 : d;
+  }
+
+  const expected = (10 - (sum % 10)) % 10;
+  return checkDigit === expected;
+}
+
+function isValidDecodedCandidate(rawValue: string, format: ScanFormat): boolean {
+  if (!rawValue || !rawValue.trim()) return false;
+  if (GTIN_CHECKSUM_FORMATS.has(format) && /^\d+$/.test(rawValue.trim())) {
+    return isValidGtinCheckDigit(rawValue);
+  }
+  return true;
+}
+
 function createReader(): BrowserMultiFormatReader {
   const hints = new Map<DecodeHintType, unknown>();
   hints.set(DecodeHintType.TRY_HARDER, true);
   hints.set(DecodeHintType.POSSIBLE_FORMATS, SUPPORTED_ZXING_FORMATS);
   return new BrowserMultiFormatReader(hints, {
-    delayBetweenScanAttempts: 120,
-    delayBetweenScanSuccess: 300,
+    delayBetweenScanAttempts: 110,
+    delayBetweenScanSuccess: 280,
   });
 }
 
@@ -138,7 +180,8 @@ export async function listVideoCameras(): Promise<CameraDeviceOption[]> {
 }
 
 /**
- * Starts continuous camera scanning, preferring the rear camera on iPhone 13+ when no deviceId is chosen.
+ * Starts continuous camera scanning across Safari, Chrome, Brave, Edge, Firefox, and Electron.
+ * Enforces GS1 Mod-10 checksum verification and 2-frame consensus confirmation on 1D barcodes.
  */
 export async function startLiveScanner(
   videoElement: HTMLVideoElement,
@@ -155,49 +198,109 @@ export async function startLiveScanner(
     );
   }
 
+  videoElement.playsInline = true;
+  videoElement.muted = true;
+  videoElement.autoplay = true;
+  videoElement.setAttribute('webkit-playsinline', 'true');
+
   const reader = createReader();
   let controls: IScannerControls | null = null;
   let lastText = '';
   let lastReadAt = 0;
+  let pendingLinear: { text: string; format: ScanFormat; seenAt: number } | null = null;
   const cooldownMs = callbacks.cooldownMs ?? 1500;
 
-  const constraints: MediaStreamConstraints = {
-    audio: false,
-    video: deviceId
-      ? {
-          deviceId: { exact: deviceId },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        }
-      : {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+  const constraintTiers: MediaStreamConstraints[] = deviceId
+    ? [
+        {
+          audio: false,
+          video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
         },
-  };
+        { audio: false, video: { deviceId: { exact: deviceId } } },
+        { audio: false, video: { facingMode: { ideal: 'environment' } } },
+      ]
+    : [
+        {
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        },
+        { audio: false, video: { facingMode: { ideal: 'environment' } } },
+        { audio: false, video: true },
+      ];
 
-  controls = await reader.decodeFromConstraints(constraints, videoElement, (result, err) => {
+  const handleDecodeCallback = (
+    result: Parameters<Parameters<BrowserMultiFormatReader['decodeFromConstraints']>[2]>[0],
+    err: Parameters<Parameters<BrowserMultiFormatReader['decodeFromConstraints']>[2]>[1],
+  ) => {
     if (result) {
       const text = result.getText();
+      const format = mapZxingFormat(result.getBarcodeFormat());
+      if (!isValidDecodedCandidate(text, format)) {
+        return;
+      }
+
       const now = Date.now();
+      if (LINEAR_1D_FORMATS.has(format)) {
+        const isConfirmed =
+          pendingLinear &&
+          pendingLinear.text === text &&
+          now - pendingLinear.seenAt <= 1000;
+        if (!isConfirmed) {
+          pendingLinear = { text, format, seenAt: now };
+          return;
+        }
+        pendingLinear = null;
+      }
+
       if (text === lastText && now - lastReadAt < cooldownMs) {
         return;
       }
       lastText = text;
       lastReadAt = now;
-      callbacks.onDecode({
-        rawValue: text,
-        format: mapZxingFormat(result.getBarcodeFormat()),
-      });
+      callbacks.onDecode({ rawValue: text, format });
       return;
     }
 
     if (err && err.name !== 'NotFoundException') {
-      // Ignore transient frame decode noise; surface fatal stream errors only
       if (err.name === 'NotAllowedError' || err.name === 'NotReadableError') {
         callbacks.onError('Camera access was interrupted or denied.');
       }
     }
+  };
+
+  let lastConstraintError: unknown = null;
+  for (let i = 0; i < constraintTiers.length; i += 1) {
+    try {
+      controls = await reader.decodeFromConstraints(
+        constraintTiers[i]!,
+        videoElement,
+        handleDecodeCallback,
+      );
+      lastConstraintError = null;
+      break;
+    } catch (err) {
+      lastConstraintError = err;
+      const name = err instanceof Error ? err.name : '';
+      const isRetryable =
+        name === 'OverconstrainedError' ||
+        name === 'ConstraintNotSatisfiedError' ||
+        name === 'NotFoundError';
+      if (!isRetryable || i === constraintTiers.length - 1) {
+        throw err;
+      }
+    }
+  }
+
+  if (lastConstraintError) {
+    throw lastConstraintError;
+  }
+
+  void videoElement.play().catch(() => {
+    // Ignore autoplay promise rejection when browser handles playback automatically
   });
 
   const getVideoTrack = (): MediaStreamTrack | null => {
@@ -208,6 +311,20 @@ export async function startLiveScanner(
     return null;
   };
 
+  const track = getVideoTrack();
+  if (track && typeof track.getCapabilities === 'function') {
+    const caps = track.getCapabilities() as MediaTrackCapabilities & { focusMode?: string[] };
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      void track
+        .applyConstraints({
+          advanced: [{ focusMode: 'continuous' } as unknown as MediaTrackConstraintSet],
+        })
+        .catch(() => {
+          // Ignore focus constraint failure on unsupported drivers
+        });
+    }
+  }
+
   return {
     stop: () => {
       try {
@@ -217,23 +334,23 @@ export async function startLiveScanner(
       }
       const stream = videoElement.srcObject;
       if (stream instanceof MediaStream) {
-        for (const track of stream.getTracks()) {
-          track.stop();
+        for (const t of stream.getTracks()) {
+          t.stop();
         }
       }
       videoElement.srcObject = null;
     },
     supportsTorch: () => {
-      const track = getVideoTrack();
-      if (!track || typeof track.getCapabilities !== 'function') return false;
-      const caps = track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
+      const activeTrack = getVideoTrack();
+      if (!activeTrack || typeof activeTrack.getCapabilities !== 'function') return false;
+      const caps = activeTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
       return Boolean(caps.torch);
     },
     setTorch: async (enabled: boolean) => {
-      const track = getVideoTrack();
-      if (!track) return false;
+      const activeTrack = getVideoTrack();
+      if (!activeTrack) return false;
       try {
-        await track.applyConstraints({
+        await activeTrack.applyConstraints({
           advanced: [{ torch: enabled } as unknown as MediaTrackConstraintSet],
         });
         return true;
@@ -266,9 +383,9 @@ function createInvertedCanvas(img: HTMLImageElement): HTMLCanvasElement {
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imageData.data;
   for (let i = 0; i < data.length; i += 4) {
-    data[i] = 255 - data[i];
-    data[i + 1] = 255 - data[i + 1];
-    data[i + 2] = 255 - data[i + 2];
+    data[i] = 255 - data[i]!;
+    data[i + 1] = 255 - data[i + 1]!;
+    data[i + 2] = 255 - data[i + 2]!;
   }
   ctx.putImageData(imageData, 0, 0);
   return canvas;
@@ -276,7 +393,7 @@ function createInvertedCanvas(img: HTMLImageElement): HTMLCanvasElement {
 
 /**
  * Decodes QR codes and barcodes from an uploaded file, pasted Blob, or data URL.
- * Includes an automatic inverted-contrast pass for dark-background QR codes.
+ * Includes GTIN checksum verification and an inverted-contrast pass for dark-background codes.
  */
 export async function decodeImageSource(
   source: File | Blob | string,
@@ -298,11 +415,12 @@ export async function decodeImageSource(
       try {
         const detector = new Detector();
         const found = await detector.detect(img);
-        if (found[0]?.rawValue) {
-          return {
-            rawValue: found[0].rawValue,
-            format: mapNativeFormat(found[0].format),
-          };
+        for (const item of found) {
+          if (!item?.rawValue) continue;
+          const format = mapNativeFormat(item.format);
+          if (isValidDecodedCandidate(item.rawValue, format)) {
+            return { rawValue: item.rawValue, format };
+          }
         }
       } catch {
         // Fall through cleanly to ZXing
@@ -312,18 +430,26 @@ export async function decodeImageSource(
     const reader = createReader();
     try {
       const zxingResult = await reader.decodeFromImageElement(img);
-      return {
-        rawValue: zxingResult.getText(),
-        format: mapZxingFormat(zxingResult.getBarcodeFormat()),
-      };
+      const format = mapZxingFormat(zxingResult.getBarcodeFormat());
+      const rawValue = zxingResult.getText();
+      if (isValidDecodedCandidate(rawValue, format)) {
+        return { rawValue, format };
+      }
     } catch {
-      const inverted = createInvertedCanvas(img);
-      const retryResult = reader.decodeFromCanvas(inverted);
-      return {
-        rawValue: retryResult.getText(),
-        format: mapZxingFormat(retryResult.getBarcodeFormat()),
-      };
+      // Try inverted canvas pass below
     }
+
+    const inverted = createInvertedCanvas(img);
+    const retryResult = reader.decodeFromCanvas(inverted);
+    const retryFormat = mapZxingFormat(retryResult.getBarcodeFormat());
+    const retryText = retryResult.getText();
+    if (!isValidDecodedCandidate(retryText, retryFormat)) {
+      throw new Error('Detected barcode failed checksum verification.');
+    }
+    return {
+      rawValue: retryText,
+      format: retryFormat,
+    };
   } catch {
     throw new Error('No QR code or barcode was found in that image. Try cropping closer or brighter lighting.');
   } finally {
